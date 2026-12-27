@@ -455,6 +455,9 @@ class CommentMode {
     } finally {
       this.collectionBusy = false;
       this.setCollectionControlsDisabled(false);
+      if (!this.abort.signal.aborted && !this.collectionSelect.hidden && !this.collectionSelect.disabled) {
+        this.collectionSelect.focus({ preventScroll: true });
+      }
     }
   }
 

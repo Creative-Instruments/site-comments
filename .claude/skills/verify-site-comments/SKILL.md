@@ -13,7 +13,7 @@ Read [features/README.md](features/README.md) for the maintained feature map bef
 
 - **Primary surface:** Chrome Manifest V3 extension loaded unpacked in Chromium (`minimum_chrome_version: 130`):
   - Toolbar action (`Toggle Site Comments`) toggles comment mode on the active tab.
-  - Comment-mode Shadow DOM overlay (`[data-site-comments]`): top toolbar (`role="toolbar"`, name `"Site Comments"`), crosshair cursor, numbered pin buttons (`role="button"`, name `"Comment N"`), draft pin, and comment editor form (`label`, `textarea`, `Delete`, `Cancel`, `Save`).
+  - Comment-mode Shadow DOM overlay (`[data-site-comments]`): top toolbar (`role="toolbar"`, name `"Site Comments"`), crosshair cursor, numbered pin buttons (`role="button"`, name `"Comment N"`, or `"Comment N · <collection>"` for a collection comment), draft pin, and comment editor form (`label`, `textarea`, `Delete`, `Cancel`, `Save`).
   - Extension list tab (`chrome-extension://<id>/list.html`), opened from the toolbar's `Open list` button.
 - **Test-mode build vs. production build:** `launch` runs `node scripts/build.mjs --test <run-dir>/dist` into the per-run scratch folder. That test build adds `<all_urls>` `host_permissions` (required by `captureVisibleTab` without a real toolbar click), exposes `toggleCommentModeForTest` and capture test hooks from `tests/e2e/toolbar-test.ts`, and opens the Shadow DOM root so ARIA locators can inspect it. It never writes to `<repo-root>/dist`.
 - **Never touch:**
@@ -101,9 +101,9 @@ All driving goes through `.claude/skills/verify-site-comments/scripts/verify-sit
 
 - **Fixture pages:** `/review.html` (`#heading`, `#second`, `#show-tab`, `#hide-tab`, `#part`, `#inside`), `/another.html` (`#heading`), and `/screenshot.html` (`#color-block`, `#small-button`, `#scrolled-block`).
 - **Comment-mode toolbar:** The `Site Comments` toolbar contains the **Collection** menu (`role="combobox"`, name `"Collection"`, defaulting to `"No collection"`), **Use the page**, **Open list**, and **Done**. Selecting `"New collection…"` reveals the `"New collection name"` textbox with **Create** and **Cancel**. While using the page, the bar shows **Using the page** and the toggle reads **Back to commenting**. Use `aria` to check the mode label and `--role button --name "<label>" --exact` to click a control.
-- **Saved pins:** `--role button --name "Comment 1" --exact` (incrementing `1, 2, 3...`).
-  - **Always pass `--exact` for `Comment N`, `Save`, `Cancel`, `Delete`, `Done`, and `Open list`.** Without `--exact`, Playwright matches substrings, so `"Comment 1"` also matches `"Comment 10"`, `"Comment 11"`, etc.
-- **Comment editor textbox:** `--role textbox --name "Comment 1" --exact` (its `<label>` reads `Comment <N>`).
+- **Saved pins:** `--role button --name "Comment 1" --exact` (incrementing `1, 2, 3...`), or `"Comment N · <collection>"` when the comment belongs to a collection.
+  - **Always pass `--exact` for `Comment N`, `Comment N · <collection>`, `Save`, `Cancel`, `Delete`, `Done`, and `Open list`.** Without `--exact`, Playwright matches substrings, so `"Comment 1"` also matches `"Comment 10"`, `"Comment 11"`, or `"Comment 1 · <collection>"`.
+- **Comment editor textbox:** `--role textbox --name "Comment 1" --exact` (its `<label>` reads `Comment <N>`, or `Comment <N> · <collection>` when a collection is active or the pin belongs to one).
 - **Editor buttons:** `--role button --name "Save" --exact`, `--role button --name "Cancel" --exact`, `--role button --name "Delete" --exact` (hidden on new drafts, visible when editing a saved pin).
 - **List tab (`list.html`):** opened via `click --role button --name "Open list" --exact --wait-new-tab`. Inspect the returned `newPageId` (or run `tabs` to list all tabs).
 

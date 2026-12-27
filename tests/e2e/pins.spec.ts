@@ -987,9 +987,10 @@ test('collects numbered comments across sites, exports them together, labels sit
   await expect(exported.getByText('Clean hero spacing on site B')).toBeVisible();
   await exported.close();
 
-  // Switch back to No collection: new pin on site A uses site A's counter (#1), distinct from collection #1.
+  // Switch back to No collection: focus stays on the picker, new pin on site A uses site A's counter (#1).
   await first.bringToFront();
   await pickerA.selectOption('');
+  await expect(pickerA).toBeFocused();
   await expect(pickerB).toHaveValue('');
   await draft(first, '#second', 'Standalone site A note');
   await expect(first.getByRole('textbox', { name: 'Comment 1', exact: true })).toBeVisible();
@@ -1006,6 +1007,11 @@ test('collects numbered comments across sites, exports them together, labels sit
   await expect(siteAList.getByText('Strong serif heading on site A')).toBeVisible();
   await expect(siteAList.getByText('Standalone site A note')).toBeVisible();
   await expect(siteAList.locator('.collection-label')).toHaveText(['Design inspo', 'Design inspo']);
+  await expect(siteAList.getByRole('checkbox', { name: 'Done for comment 1 · Design inspo', exact: true })).toBeVisible();
+  await expect(siteAList.getByRole('button', { name: 'Copy screenshot for comment 1 · Design inspo', exact: true })).toBeVisible();
+  await expect(siteAList.getByRole('button', { name: 'Edit comment 1 · Design inspo', exact: true })).toBeVisible();
+  await expect(siteAList.getByRole('button', { name: 'Delete comment 1 · Design inspo', exact: true })).toBeVisible();
+  await expect(siteAList.getByRole('button', { name: 'Delete comment 1', exact: true })).toBeVisible();
 
   // Site Markdown export distinguishes collection #1 from site #1.
   await siteAList.getByRole('button', { name: 'Copy as Markdown', exact: true }).click();
@@ -1080,6 +1086,8 @@ test('collects numbered comments across sites, exports them together, labels sit
   await expect(collectionList.getByRole('status')).toHaveText('This collection was deleted in another tab.');
   await expect(unsavedBox).toBeVisible();
   await expect(unsavedBox).toHaveValue('Unsaved edit to rescue');
+  await expect(collectionList.getByRole('checkbox', { name: 'Done for comment 1', exact: true })).toBeDisabled();
+  await expect(collectionList.locator('.comment .copy-screenshot')).toBeDisabled();
 
   // Standalone site A comment and its screenshot remain, while all 3 collection comments & screenshots are gone.
   const remaining = await extension.worker.evaluate(() => chrome.storage.local.get(null));

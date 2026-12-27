@@ -184,9 +184,16 @@ function populateCard(card: HTMLElement, comment: Comment, screenshotChanged: bo
   } else if (existingLabel) {
     existingLabel.remove();
   }
+  const commentLabel = collection ? `comment ${comment.number} · ${collection.name}` : `comment ${comment.number}`;
+  const done = card.querySelector<HTMLInputElement>('input')!;
+  const copyScreenshot = card.querySelector<HTMLButtonElement>('.copy-screenshot')!;
+  done.checked = comment.done;
+  done.setAttribute('aria-label', `Done for ${commentLabel}`);
+  copyScreenshot.hidden = !comment.hasScreenshot;
+  copyScreenshot.setAttribute('aria-label', `Copy screenshot for ${commentLabel}`);
+  card.querySelector<HTMLButtonElement>('.edit')!.setAttribute('aria-label', `Edit ${commentLabel}`);
+  card.querySelector<HTMLButtonElement>('.delete')!.setAttribute('aria-label', `Delete ${commentLabel}`);
   card.querySelector('.comment-text')!.textContent = comment.text;
-  card.querySelector<HTMLInputElement>('input')!.checked = comment.done;
-  card.querySelector<HTMLButtonElement>('.copy-screenshot')!.hidden = !comment.hasScreenshot;
   const screenshot = card.querySelector<HTMLDivElement>('.screenshot')!;
   if (comment.hasScreenshot && (screenshot.hidden || screenshotChanged)) {
     screenshot.hidden = false;
@@ -488,6 +495,10 @@ function renderComments(): void {
     count.textContent = '0 comments';
     if (editingCards.length > 0) {
       status.textContent = collectionDeletedWhileEditing;
+      for (const [, card] of editingCards) {
+        card.querySelector<HTMLInputElement>('input')!.disabled = true;
+        card.querySelector<HTMLButtonElement>('.copy-screenshot')!.disabled = true;
+      }
       placeChildren(groupList, editingCards.map(([, card]) => card));
       empty.hidden = true;
     } else {

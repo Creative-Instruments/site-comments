@@ -218,6 +218,7 @@ button:disabled {
   display: block;
   font-weight: 700;
   margin-bottom: 6px;
+  overflow-wrap: anywhere;
 }
 
 .editor textarea {
