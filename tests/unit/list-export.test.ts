@@ -172,4 +172,29 @@ describe('comment list exports', () => {
     expect(file).toContain('<h2>alpha.test</h2>');
     expect(file).toContain('<h2>beta.test</h2>');
   });
+
+  it('distinguishes a site #1 and a collection #1 in site Markdown and HTML exports', () => {
+    const groups = groupComments([
+      comment(1, { id: 'site-1', text: 'Site note', createdAt: '2026-12-20T17:00:00Z' }),
+      comment(1, { id: 'col-1', text: 'Collection note', collectionId: 'c1', createdAt: '2026-12-20T17:01:00Z' }),
+    ]);
+    const names = new Map([['c1', 'Inspo & Refs']]);
+
+    expect(toMarkdown(groups, 'example.test', names)).toBe([
+      '# Site Comments for example\\.test',
+      '',
+      '## [Review](<https://example.test/review>)',
+      '',
+      '- **#1** Site note',
+      '- **#1 · Inspo \\& Refs** Collection note',
+    ].join('\n'));
+
+    const html = toHtml(groups, new Map(), 'example.test', names);
+    expect(html).toContain('<p><strong>#1</strong> Site note</p>');
+    expect(html).toContain('<p><strong>#1 · Inspo &amp; Refs</strong> Collection note</p>');
+
+    const clipboard = toClipboardHtml(groups, new Map(), 'example.test', names);
+    expect(clipboard).toContain('<p><strong>#1</strong> Site note</p>');
+    expect(clipboard).toContain('<p><strong>#1 · Inspo &amp; Refs</strong> Collection note</p>');
+  });
 });

@@ -66,6 +66,7 @@ const mode: 'all' | 'site' | 'collection' = collectionId !== undefined ? 'collec
 let currentCollection: Collection | undefined;
 let collections: Collection[] = [];
 let collectionsById = new Map<string, Collection>();
+let hasLoaded = false;
 let pageTitle = mode === 'all' ? 'All sites' : mode === 'site' ? siteName(site!) : 'Collection';
 
 function updateHeader(): void {
@@ -84,7 +85,7 @@ function updateHeader(): void {
     clear.hidden = false;
     clear.textContent = 'Clear this site';
   } else {
-    pageTitle = currentCollection ? currentCollection.name : 'Collection not found';
+    pageTitle = currentCollection ? currentCollection.name : hasLoaded ? 'Collection not found' : 'Collection';
     allSitesLink.hidden = false;
     exportsBar.hidden = !currentCollection;
     siteFilter.hidden = !currentCollection;
@@ -118,7 +119,6 @@ let comments: Comment[] = [];
 let shownGroups: PageGroup[] = [];
 let shownSiteGroups: SiteGroup[] = [];
 let refreshVersion = 0;
-let hasLoaded = false;
 let canClear = false;
 const deletedWhileEditing = 'This comment was deleted in another tab.';
 const collectionDeletedWhileEditing = 'This collection was deleted in another tab.';
@@ -266,12 +266,17 @@ function createCard({ id, number }: Comment): HTMLElement {
   }
 
   edit.addEventListener('click', () => setEditing(true));
-  cancel.addEventListener('click', () => setEditing(false));
+  cancel.addEventListener('click', () => {
+    setEditing(false);
+    if (mode === 'collection' && !currentCollection) renderComments();
+  });
   form.addEventListener('submit', (event) => {
     event.preventDefault();
     void run(save, async () => {
       const updated = await update(id, { text: textarea.value });
-      if (!updated) throw new Error(deletedWhileEditing);
+      if (!updated) {
+        throw new Error(mode === 'collection' && !currentCollection ? collectionDeletedWhileEditing : deletedWhileEditing);
+      }
       text.textContent = updated.text;
       setEditing(false);
     });
@@ -471,14 +476,25 @@ function renderComments(): void {
   if (mode === 'collection' && !currentCollection) {
     shownGroups = [];
     shownSiteGroups = [];
-    for (const card of cards.values()) stopObserving(card.querySelector('.screenshot')!);
-    cards.clear();
+    const editingCards = [...cards.entries()].filter(([, card]) => !card.querySelector('form')!.hidden);
+    const editingIds = new Set(editingCards.map(([id]) => id));
+    for (const [id, card] of cards) {
+      if (editingIds.has(id)) continue;
+      stopObserving(card.querySelector('.screenshot')!);
+      cards.delete(id);
+    }
     sections.clear();
     siteSections.clear();
-    placeChildren(groupList, []);
     count.textContent = '0 comments';
-    empty.hidden = false;
-    empty.textContent = 'This collection no longer exists.';
+    if (editingCards.length > 0) {
+      status.textContent = collectionDeletedWhileEditing;
+      placeChildren(groupList, editingCards.map(([, card]) => card));
+      empty.hidden = true;
+    } else {
+      placeChildren(groupList, []);
+      empty.hidden = false;
+      empty.textContent = 'This collection no longer exists.';
+    }
     updateControls();
     return;
   }
@@ -563,6 +579,7 @@ async function refresh(): Promise<void> {
       currentCollection = latest.collection;
       comments = latest.comments;
       canClear = latest.canClear;
+      hasLoaded = true;
       updateHeader();
       renderComments();
     } else {
@@ -575,11 +592,11 @@ async function refresh(): Promise<void> {
       canClear = latest.canClear;
       collections = latestCollections;
       collectionsById = new Map(latestCollections.map((collection) => [collection.id, collection]));
+      hasLoaded = true;
       updateHeader();
       if (mode === 'all') renderAllIndex();
       else renderComments();
     }
-    hasLoaded = true;
     changedScreenshots.clear();
   } catch (error) {
     if (version !== refreshVersion) return;
@@ -625,9 +642,14 @@ clear.addEventListener('click', () => {
     });
     return;
   }
-  const hiddenDone = hideDone.checked && comments.some(({ done }) => done) ? ', including hidden done comments' : '';
-  const total = quantity(comments.length, 'comment');
-  const resetOnly = mode === 'site' && comments.length === 0;
+  const standalone = mode === 'site' ? comments.filter((comment) => !comment.collectionId) : comments;
+  const inCollections = mode === 'site' ? comments.length - standalone.length : 0;
+  const hiddenDone = hideDone.checked && standalone.some(({ done }) => done) ? ', including hidden done comments' : '';
+  const total = quantity(standalone.length, 'comment');
+  const resetOnly = mode === 'site' && standalone.length === 0;
+  const collectionsNote = inCollections > 0
+    ? ` ${quantity(inCollections, 'comment')} in collections ${inCollections === 1 ? 'stays' : 'stay'}.`
+    : '';
   let prompt: string;
   if (mode === 'all') {
     prompt = collections.length > 0
@@ -637,8 +659,8 @@ clear.addEventListener('click', () => {
       : `Delete ${total} across all sites? This cannot be undone.`;
   } else {
     prompt = resetOnly
-      ? `Restart numbering for ${pageTitle}?`
-      : `Delete ${total} for ${pageTitle}${hiddenDone}? To keep a copy, choose Save as HTML file first. This cannot be undone.`;
+      ? `Restart numbering for ${pageTitle}?${collectionsNote}`
+      : `Delete ${total} for ${pageTitle}${hiddenDone}?${collectionsNote} To keep a copy, choose Save as HTML file first. This cannot be undone.`;
   }
   if (!window.confirm(prompt)) return;
   void run(clear, async () => {
@@ -651,14 +673,18 @@ clear.addEventListener('click', () => {
     }
   });
 });
+function collectionNameMap(): Map<string, string> {
+  return new Map(collections.map((collection) => [collection.id, collection.name]));
+}
 copyMarkdown.addEventListener('click', () => {
   const groups = shownGroups;
   const siteGroups = shownSiteGroups;
   const label = pageTitle;
+  const names = collectionNameMap();
   void run(copyMarkdown, async () => {
     const markdown = mode === 'collection'
       ? toCollectionMarkdown(siteGroups, label)
-      : toMarkdown(groups, label);
+      : toMarkdown(groups, label, names);
     await navigator.clipboard.writeText(markdown);
     status.textContent = 'Markdown copied.';
   });
@@ -667,6 +693,7 @@ copyRich.addEventListener('click', () => {
   const groups = shownGroups;
   const siteGroups = shownSiteGroups;
   const label = pageTitle;
+  const names = collectionNameMap();
   void run(copyRich, async () => {
     // Start the write in the click handler before reading and converting screenshots.
     const screenshots = prepareClipboardScreenshots(groups, getScreenshot);
@@ -674,12 +701,12 @@ copyRich.addEventListener('click', () => {
     const html = screenshots.then(({ images }) => new Blob([
       mode === 'collection'
         ? toCollectionClipboardHtml(siteGroups, images, label)
-        : toClipboardHtml(groups, images, label),
+        : toClipboardHtml(groups, images, label, names),
     ], { type: 'text/html' }));
     void html.catch(() => undefined);
     const markdownText = mode === 'collection'
       ? toCollectionMarkdown(siteGroups, label)
-      : toMarkdown(groups, label);
+      : toMarkdown(groups, label, names);
     const markdown = new Blob([markdownText], { type: 'text/plain' });
     await navigator.clipboard.write([new ClipboardItem({ 'text/html': html, 'text/plain': markdown })]);
     const { images, missing } = await screenshots;
@@ -690,11 +717,12 @@ saveHtml.addEventListener('click', () => {
   const groups = shownGroups;
   const siteGroups = shownSiteGroups;
   const label = pageTitle;
+  const names = collectionNameMap();
   void run(saveHtml, async () => {
     const { images, missing } = await loadScreenshots(groups);
     const html = mode === 'collection'
       ? toCollectionHtmlFile(siteGroups, images, label)
-      : toHtmlFile(groups, images, label);
+      : toHtmlFile(groups, images, label, names);
     download(html);
     status.textContent = exportStatus('HTML file prepared.', missing);
   });

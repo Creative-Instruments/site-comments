@@ -889,26 +889,31 @@ test('collects numbered comments across sites, exports them together, labels sit
   await toolbar(first).getByRole('textbox', { name: 'New collection name', exact: true }).fill('Design inspo');
   await toolbar(first).getByRole('button', { name: 'Create', exact: true }).click();
   await expect(pickerA).toBeVisible();
+  await expect(pickerA).toBeFocused();
   await expect(pickerA.locator('option:checked')).toHaveText('Design inspo');
 
-  // Pin #1 on site A.
+  // Pin #1 on site A: editor heading, pin aria-label, and pin title include the collection name.
   await draft(first, '#heading', 'Strong serif heading on site A');
+  await expect(first.getByRole('textbox', { name: 'Comment 1 · Design inspo', exact: true })).toBeVisible();
   await save(first);
-  await expect(pin(first, 1)).toBeVisible();
+  const colPin1 = first.getByRole('button', { name: 'Comment 1 · Design inspo', exact: true });
+  await expect(colPin1).toBeVisible();
+  await expect(colPin1).toHaveAttribute('title', 'Comment 1 · Design inspo');
 
   // Open site B: the active collection applies globally across tabs, and numbering continues at #2.
   const second = await start(extension, '/review.html', extension.otherUrl);
   const pickerB = toolbar(second).getByRole('combobox', { name: 'Collection', exact: true });
   await expect(pickerB.locator('option:checked')).toHaveText('Design inspo');
   await draft(second, '#heading', 'Clean hero spacing on site B');
+  await expect(second.getByRole('textbox', { name: 'Comment 2 · Design inspo', exact: true })).toBeVisible();
   await save(second);
-  await expect(pin(second, 2)).toBeVisible();
+  await expect(second.getByRole('button', { name: 'Comment 2 · Design inspo', exact: true })).toBeVisible();
 
   // Pin #3 on a second page of site A.
   const firstAnother = await start(extension, '/another.html', extension.url);
   await draft(firstAnother, '#heading', 'Secondary heading on site A');
   await save(firstAnother);
-  await expect(pin(firstAnother, 3)).toBeVisible();
+  await expect(firstAnother.getByRole('button', { name: 'Comment 3 · Design inspo', exact: true })).toBeVisible();
 
   // Open list while a collection is active opens that collection's list.
   const [collectionList] = await Promise.all([
@@ -935,7 +940,7 @@ test('collects numbered comments across sites, exports them together, labels sit
   await expect(collectionList.getByText('2 of 3 shown')).toBeVisible();
 
   await extension.context.grantPermissions(['clipboard-read'], { origin: extension.url });
-  const readClipboard = async () => {
+  const readClipboard = async (returnTo: Page) => {
     await first.bringToFront();
     try {
       return await first.evaluate(async () => {
@@ -944,13 +949,13 @@ test('collects numbered comments across sites, exports them together, labels sit
         return Object.fromEntries(data);
       });
     } finally {
-      await collectionList.bringToFront();
+      await returnTo.bringToFront();
     }
   };
 
   await collectionList.getByRole('button', { name: 'Copy as Markdown', exact: true }).click();
   await expect(collectionList.getByRole('status')).toHaveText('Markdown copied.');
-  const markdown = (await readClipboard())['text/plain'];
+  const markdown = (await readClipboard(collectionList))['text/plain'];
   expect(markdown).toContain('# Site Comments: Design inspo');
   expect(markdown).toContain(siteA.replaceAll('.', '\\.').replaceAll(':', '\\:'));
   expect(markdown).toContain(siteB.replaceAll('.', '\\.').replaceAll(':', '\\:'));
@@ -962,7 +967,7 @@ test('collects numbered comments across sites, exports them together, labels sit
 
   await collectionList.getByRole('button', { name: 'Copy with screenshots', exact: true }).click();
   await expect(collectionList.getByRole('status')).toHaveText('Copied with screenshots.');
-  const rich = await readClipboard();
+  const rich = await readClipboard(collectionList);
   expect(rich['text/html']).toContain('<h1>Site Comments: Design inspo</h1>');
   expect(rich['text/html']).toContain(`<h2>${siteA}</h2>`);
   expect(rich['text/html']).toContain(`<h2>${siteB}</h2>`);
@@ -982,12 +987,15 @@ test('collects numbered comments across sites, exports them together, labels sit
   await expect(exported.getByText('Clean hero spacing on site B')).toBeVisible();
   await exported.close();
 
-  // Switch back to No collection: new pin on site A uses site A's counter (#1), and Open list opens site A.
+  // Switch back to No collection: new pin on site A uses site A's counter (#1), distinct from collection #1.
   await first.bringToFront();
   await pickerA.selectOption('');
   await expect(pickerB).toHaveValue('');
   await draft(first, '#second', 'Standalone site A note');
+  await expect(first.getByRole('textbox', { name: 'Comment 1', exact: true })).toBeVisible();
   await save(first);
+  await expect(pin(first, 1)).toBeVisible();
+  await expect(colPin1).toBeVisible();
 
   const [siteAList] = await Promise.all([
     extension.context.waitForEvent('page'),
@@ -999,7 +1007,32 @@ test('collects numbered comments across sites, exports them together, labels sit
   await expect(siteAList.getByText('Standalone site A note')).toBeVisible();
   await expect(siteAList.locator('.collection-label')).toHaveText(['Design inspo', 'Design inspo']);
 
-  // Visit All sites: Collections section appears above Sites; rename and delete the collection.
+  // Site Markdown export distinguishes collection #1 from site #1.
+  await siteAList.getByRole('button', { name: 'Copy as Markdown', exact: true }).click();
+  await expect(siteAList.getByRole('status')).toHaveText('Markdown copied.');
+  const siteMd = (await readClipboard(siteAList))['text/plain'];
+  expect(siteMd).toContain('- **#1 · Design inspo** Strong serif heading on site A');
+  expect(siteMd).toContain('- **#1** Standalone site A note');
+
+  // Clear this site deletes only standalone comments on site A and explicitly says collection comments stay.
+  const clearSitePrompt = `Delete 1 comment for ${siteA}? 2 comments in collections stay. To keep a copy, choose Save as HTML file first. This cannot be undone.`;
+  const clearSiteDialog = siteAList.waitForEvent('dialog').then(async (dialog) => {
+    expect(dialog.message()).toBe(clearSitePrompt);
+    await dialog.accept();
+  });
+  await Promise.all([clearSiteDialog, siteAList.getByRole('button', { name: 'Clear this site', exact: true }).click()]);
+  await expect(siteAList.getByText('Standalone site A note')).toHaveCount(0);
+  await expect(siteAList.getByText('Strong serif heading on site A')).toBeVisible();
+  await expect(siteAList.getByRole('button', { name: 'Clear this site', exact: true })).toBeDisabled();
+
+  // Add a fresh standalone comment on site A (restarted at #1) to confirm collection delete leaves it intact.
+  await first.bringToFront();
+  await draft(first, '#second', 'Keep after collection delete');
+  await save(first);
+  await expect(pin(first, 1)).toBeVisible();
+
+  // Visit All sites: Collections section appears above Sites; rename updates pins and collection list live.
+  await siteAList.bringToFront();
   await siteAList.getByRole('link', { name: 'All sites', exact: true }).click();
   await expect(siteAList.getByRole('heading', { name: 'Collections', exact: true })).toBeVisible();
   await expect(siteAList.getByRole('heading', { name: 'Sites', exact: true })).toBeVisible();
@@ -1012,13 +1045,21 @@ test('collects numbered comments across sites, exports them together, labels sit
   await collectionRow.getByRole('button', { name: 'Save', exact: true }).click();
   await expect(collectionRow).toContainText('UI inspiration');
   await expect(collectionList.getByRole('heading', { level: 1 })).toHaveText('UI inspiration');
+  await expect(first.getByRole('button', { name: 'Comment 1 · UI inspiration', exact: true })).toBeVisible();
 
   // Check 375px layout on All sites with Collections section visible.
   await siteAList.setViewportSize({ width: 375, height: 812 });
   expect(await siteAList.evaluate(() => document.documentElement.scrollWidth)).toBe(375);
   await siteAList.setViewportSize({ width: 1100, height: 750 });
 
-  // Delete asks first with the exact count; dismissing keeps it, accepting removes collection + comments + screenshots.
+  // Open an unsaved edit on the collection list, then delete the collection from All sites:
+  // unsaved text stays visible with a clear status so it can be copied.
+  await collectionList.bringToFront();
+  await collectionList.getByRole('button', { name: 'Edit comment 1', exact: true }).click();
+  const unsavedBox = collectionList.getByRole('textbox', { name: 'Comment text', exact: true });
+  await unsavedBox.fill('Unsaved edit to rescue');
+
+  await siteAList.bringToFront();
   const expectedPrompt = 'Delete the collection and its 3 comments? This cannot be undone.';
   const dismissDialog = siteAList.waitForEvent('dialog').then(async (dialog) => {
     expect(dialog.message()).toBe(expectedPrompt);
@@ -1035,11 +1076,33 @@ test('collects numbered comments across sites, exports them together, labels sit
   await expect(siteAList.locator('.collection-row')).toHaveCount(0);
   await expect(siteAList.getByText('1 site · 1 comment')).toBeVisible();
 
+  await collectionList.bringToFront();
+  await expect(collectionList.getByRole('status')).toHaveText('This collection was deleted in another tab.');
+  await expect(unsavedBox).toBeVisible();
+  await expect(unsavedBox).toHaveValue('Unsaved edit to rescue');
+
   // Standalone site A comment and its screenshot remain, while all 3 collection comments & screenshots are gone.
   const remaining = await extension.worker.evaluate(() => chrome.storage.local.get(null));
   const commentKeys = Object.keys(remaining).filter((key) => key.startsWith('site-comments:comment:'));
   const shotKeys = Object.keys(remaining).filter((key) => key.startsWith('site-comments:shot:'));
   expect(commentKeys).toHaveLength(1);
   expect(shotKeys).toHaveLength(1);
-  expect((remaining[commentKeys[0]] as { text: string }).text).toBe('Standalone site A note');
+  expect((remaining[commentKeys[0]] as { text: string }).text).toBe('Keep after collection delete');
+
+  // Clear all deletes both collections and standalone comments.
+  await first.bringToFront();
+  await pickerA.selectOption({ label: 'New collection…' });
+  await toolbar(first).getByRole('textbox', { name: 'New collection name', exact: true }).fill('Clear all test');
+  await toolbar(first).getByRole('button', { name: 'Create', exact: true }).click();
+  await draft(first, '#heading', 'In collection before clear all');
+  await save(first);
+  await siteAList.bringToFront();
+  const clearAllDialog = siteAList.waitForEvent('dialog').then(async (dialog) => {
+    expect(dialog.message()).toBe('Delete 2 comments and 1 collection across all sites? This cannot be undone.');
+    await dialog.accept();
+  });
+  await Promise.all([clearAllDialog, siteAList.getByRole('button', { name: 'Clear all', exact: true }).click()]);
+  await expect(siteAList.getByText('0 sites · 0 comments')).toBeVisible();
+  const afterClearAll = await extension.worker.evaluate(() => chrome.storage.local.get(null));
+  expect(Object.keys(afterClearAll)).toEqual([]);
 });

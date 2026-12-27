@@ -45,7 +45,7 @@ Preconditions:
 
   ```sh
   verify click-target --run-id RUN_ID --page site-a --selector '#heading' --x 32 --y 22
-  verify fill --run-id RUN_ID --page site-a --role textbox --name 'Comment 1' --exact --value 'Hero type on site A'
+  verify fill --run-id RUN_ID --page site-a --role textbox --name 'Comment 1 · Design inspo' --exact --value 'Hero type on site A'
   verify click --run-id RUN_ID --page site-a --role button --name Save --exact
   verify inspect --run-id RUN_ID --page site-a
   verify open --run-id RUN_ID --url http://localhost:PORT/review.html --page-name site-b
@@ -53,7 +53,7 @@ Preconditions:
   verify inspect --run-id RUN_ID --page site-b --name collections-active-b.json
   verify compare --file EVIDENCE_DIR/collections-active-b.json --field activeCollection --expected 'Design inspo'
   verify click-target --run-id RUN_ID --page site-b --selector '#heading' --x 32 --y 22
-  verify fill --run-id RUN_ID --page site-b --role textbox --name 'Comment 2' --exact --value 'Card spacing on site B'
+  verify fill --run-id RUN_ID --page site-b --role textbox --name 'Comment 2 · Design inspo' --exact --value 'Card spacing on site B'
   verify click --run-id RUN_ID --page site-b --role button --name Save --exact
   verify inspect --run-id RUN_ID --page site-b
   verify storage --run-id RUN_ID --name collections-two-sites-storage.json

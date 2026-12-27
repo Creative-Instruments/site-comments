@@ -47,9 +47,11 @@ function button(text: string): HTMLButtonElement {
   return control;
 }
 
-function setPinNumber(pin: HTMLButtonElement, number: number): void {
+function setPinNumber(pin: HTMLButtonElement, number: number, collectionName?: string): void {
   pin.textContent = String(number);
-  pin.setAttribute('aria-label', `Comment ${number}`);
+  const label = collectionName ? `Comment ${number} · ${collectionName}` : `Comment ${number}`;
+  pin.setAttribute('aria-label', label);
+  pin.title = label;
 }
 
 class CommentMode {
@@ -313,8 +315,9 @@ class CommentMode {
         anchor: createAnchor(event.target, { x: event.clientX, y: event.clientY }),
       },
     };
-    this.editor.open(this.nextNumber, '', false, this.collectionName(this.activeCollectionId));
-    setPinNumber(this.draftPin, this.nextNumber);
+    const activeName = this.collectionName(this.activeCollectionId);
+    this.editor.open(this.nextNumber, '', false, activeName);
+    setPinNumber(this.draftPin, this.nextNumber, activeName);
     this.layout();
     this.editor.text.focus({ preventScroll: true });
   };
@@ -474,9 +477,13 @@ class CommentMode {
         this.collections = [created, ...this.collections];
       }
       this.renderCollectionOptions();
+      this.collectionBusy = false;
+      this.setCollectionControlsDisabled(false);
       this.closeNewCollection(true);
       void this.refresh();
     } catch (error) {
+      this.collectionBusy = false;
+      this.setCollectionControlsDisabled(false);
       if (!this.abort.signal.aborted && this.checkContext(error)) {
         this.status.textContent = error instanceof Error ? error.message : 'Could not create the collection.';
         this.newCollectionInput.focus({ preventScroll: true });
@@ -500,9 +507,9 @@ class CommentMode {
       this.renderCollectionOptions();
       this.nextNumber = nextNumber;
       if (this.selection && 'draft' in this.selection && !this.busy) {
-        setPinNumber(this.draftPin, nextNumber);
-        this.editor.setNumber(nextNumber);
-        this.editor.setCollection(this.collectionName(activeCollectionId));
+        const activeName = this.collectionName(activeCollectionId);
+        setPinNumber(this.draftPin, nextNumber, activeName);
+        this.editor.setNumber(nextNumber, activeName);
       } else if (this.selection && 'pin' in this.selection) {
         const selectedPinId = this.selection.pin.comment.id;
         const latestComment = comments.find((comment) => comment.id === selectedPinId);
@@ -528,6 +535,7 @@ class CommentMode {
       const pin = this.pins.get(comment.id);
       if (pin) {
         pin.comment = comment;
+        setPinNumber(pin.control, comment.number, this.collectionName(comment.collectionId));
         continue;
       }
       this.addPin(comment);
@@ -539,7 +547,7 @@ class CommentMode {
     const control = button('');
     control.className = 'pin';
     control.hidden = true;
-    setPinNumber(control, comment.number);
+    setPinNumber(control, comment.number, this.collectionName(comment.collectionId));
     control.addEventListener('click', () => this.edit(comment.id));
     this.shadow.prepend(control);
     const pin: Pin = { comment, control, element };

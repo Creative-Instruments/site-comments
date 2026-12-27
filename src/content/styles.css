@@ -214,30 +214,10 @@ button:disabled {
   padding: 3px 8px;
 }
 
-.editor-header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 6px;
-  flex-wrap: wrap;
-  margin-bottom: 6px;
-}
-
 .editor label {
   display: block;
   font-weight: 700;
-}
-
-.editor .collection-tag {
-  font-size: 12px;
-  color: var(--violet);
-  background: var(--white);
-  border: 1px solid var(--plum);
-  padding: 1px 6px;
-  max-width: 100%;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  margin-bottom: 6px;
 }
 
 .editor textarea {

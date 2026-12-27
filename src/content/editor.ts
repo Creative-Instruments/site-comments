@@ -11,8 +11,9 @@ export class CommentEditor {
   readonly text = document.createElement('textarea');
   readonly thumbnail = document.createElement('div');
   private readonly label = document.createElement('label');
-  private readonly collectionTag = document.createElement('span');
   private readonly image = document.createElement('img');
+  private currentNumber = 1;
+  private currentCollectionName?: string;
   private readonly screenshotNote = document.createElement('p');
   private readonly anchorNote = document.createElement('p');
   private readonly retake = document.createElement('button');
@@ -66,17 +67,10 @@ export class CommentEditor {
     this.remove.className = 'delete';
     this.remove.textContent = 'Delete';
 
-    this.collectionTag.className = 'collection-tag';
-    this.collectionTag.hidden = true;
-
-    const header = document.createElement('div');
-    header.className = 'editor-header';
-    header.append(this.label, this.collectionTag);
-
     const buttons = document.createElement('div');
     buttons.className = 'buttons';
     buttons.append(this.remove, this.cancel, this.save);
-    this.panel.append(header, this.text, this.anchorNote, this.thumbnail, this.error, buttons);
+    this.panel.append(this.label, this.text, this.anchorNote, this.thumbnail, this.error, buttons);
 
     this.panel.addEventListener('submit', (event) => {
       event.preventDefault();
@@ -95,8 +89,7 @@ export class CommentEditor {
   }
 
   open(number: number, text: string, saved: boolean, collectionName?: string): void {
-    this.setNumber(number);
-    this.setCollection(collectionName);
+    this.setNumber(number, collectionName);
     this.text.value = text;
     this.remove.hidden = !saved;
     this.thumbnail.hidden = !saved;
@@ -108,20 +101,27 @@ export class CommentEditor {
   }
 
   setSaved(number: number, collectionName?: string): void {
-    this.setNumber(number);
-    this.setCollection(collectionName);
+    this.setNumber(number, collectionName);
     this.remove.hidden = false;
     this.thumbnail.hidden = false;
   }
 
-  setCollection(name?: string): void {
-    this.collectionTag.textContent = name ?? '';
-    this.collectionTag.hidden = !name;
+  setNumber(number: number, collectionName?: string): void {
+    this.currentNumber = number;
+    this.currentCollectionName = collectionName;
+    this.updateLabel();
   }
 
-  setNumber(number: number): void {
-    this.label.textContent = `Comment ${number}`;
-    this.image.alt = `Screenshot for comment ${number}`;
+  setCollection(name?: string): void {
+    this.currentCollectionName = name;
+    this.updateLabel();
+  }
+
+  private updateLabel(): void {
+    this.label.textContent = this.currentCollectionName
+      ? `Comment ${this.currentNumber} · ${this.currentCollectionName}`
+      : `Comment ${this.currentNumber}`;
+    this.image.alt = `Screenshot for comment ${this.currentNumber}`;
   }
 
   setScreenshotLoading(): void {

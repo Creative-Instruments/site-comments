@@ -333,6 +333,12 @@ describe('collections', () => {
     expect(await getCollection(created.id)).toEqual(renamed);
     await expect(renameCollection(created.id, '  ')).rejects.toThrow('Enter a collection name.');
     expect(await renameCollection('missing', 'Ignored')).toBeUndefined();
+
+    // Duplicate names are rejected ignoring case and outer spaces; same-collection casing changes are allowed.
+    await expect(createCollection('  visual REFERENCES  ')).rejects.toThrow('A collection with that name already exists.');
+    await expect(renameCollection(activated.id, '  VISUAL references ')).rejects.toThrow('A collection with that name already exists.');
+    const recased = await renameCollection(created.id, 'Visual References');
+    expect(recased?.name).toBe('Visual References');
   });
 
   it('numbers collection comments sequentially across sites independently of per-site counters', async () => {
@@ -493,5 +499,41 @@ describe('collections', () => {
     expect(items).toEqual({ unrelated: 'keep' });
     expect(await listCollections()).toEqual([]);
     expect(await getActiveCollectionId()).toBeUndefined();
+  });
+
+  it('keeps collection comments when clearing one site, while clearAll still removes everything', async () => {
+    const image = 'data:image/png;base64,AA==';
+    const siteUrl = 'https://alpha.test/review';
+    const site = siteKey(siteUrl);
+
+    const col = await createCollection('Inspo', { activate: true });
+    const colComment = await add({ ...input, pageUrl: siteUrl, text: 'Keep in collection' });
+    await setScreenshot(colComment.id, image);
+
+    // Site has only a collection comment and no site counter, so clear-site is not available yet.
+    expect((await getList(site)).canClear).toBe(false);
+
+    await setActiveCollection(null);
+    const siteComment = await add({ ...input, pageUrl: siteUrl, text: 'Remove on clear site' });
+    await setScreenshot(siteComment.id, image);
+    expect((await getList(site)).canClear).toBe(true);
+
+    await clearSite(site);
+
+    expect(await get(siteComment.id)).toBeUndefined();
+    expect(await getScreenshot(siteComment.id)).toBeUndefined();
+    expect(await get(colComment.id)).toEqual({ ...colComment, hasScreenshot: true });
+    expect(await getScreenshot(colComment.id)).toBe(image);
+    expect((await getList(site)).canClear).toBe(false);
+    // Standalone site numbering restarts at 1; collection numbering continues at 2.
+    expect((await add({ ...input, pageUrl: siteUrl, text: 'Fresh site note' })).number).toBe(1);
+    await setActiveCollection(col.id);
+    expect((await add({ ...input, pageUrl: siteUrl, text: 'Second collection note' })).number).toBe(2);
+
+    // Clear all still removes standalone comments, collection comments, collections, and screenshots.
+    await clearAll();
+    expect(await listAll()).toEqual([]);
+    expect(await listCollections()).toEqual([]);
+    expect(await getScreenshot(colComment.id)).toBeUndefined();
   });
 });

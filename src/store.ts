@@ -157,7 +157,8 @@ export async function getList(site?: string): Promise<{ comments: Comment[]; can
     return { comments, canClear: [...keys].some(isStoreKey) };
   }
   const scoped = commentsForSite(comments, site);
-  return { comments: scoped, canClear: scoped.length > 0 || keys.has(counterPrefix + site) };
+  const clearable = commentsForSiteWithoutCollection(comments, site);
+  return { comments: scoped, canClear: clearable.length > 0 || keys.has(counterPrefix + site) };
 }
 
 export async function getCollectionList(collectionId: string): Promise<{
@@ -356,6 +357,12 @@ function cleanCollectionName(name: string): string {
   return trimmed;
 }
 
+async function hasDuplicateCollectionName(name: string, excludeId?: string): Promise<boolean> {
+  const normalized = name.toLowerCase();
+  const collections = await listCollections();
+  return collections.some((col) => col.id !== excludeId && col.name.trim().toLowerCase() === normalized);
+}
+
 async function applyWrite(write: Write): Promise<WriteResult> {
   const storage = chrome.storage.local;
   switch (write.action) {
@@ -442,25 +449,7 @@ async function applyWrite(write: Write): Promise<WriteResult> {
       return;
     }
     case 'clear-site': {
-      const all = await listAll();
-      const comments = commentsForSite(all, write.site);
-      const affectedCollections = new Set(
-        comments.map(({ collectionId }) => collectionId).filter((id): id is string => Boolean(id)),
-      );
-      if (affectedCollections.size > 0) {
-        const counterKeys = [...affectedCollections].map((id) => collectionCounterPrefix + id);
-        const existingCounters = await storage.get(counterKeys);
-        const seedCounters: Record<string, number> = {};
-        for (const id of affectedCollections) {
-          const key = collectionCounterPrefix + id;
-          if (existingCounters[key] === undefined) {
-            seedCounters[key] = nextAfterCollection(all, id);
-          }
-        }
-        if (Object.keys(seedCounters).length > 0) {
-          await storage.set(seedCounters);
-        }
-      }
+      const comments = commentsForSiteWithoutCollection(await listAll(), write.site);
       await storage.remove([
         counterPrefix + write.site,
         ...comments.flatMap(({ id }) => [prefix + id, screenshotPrefix + id]),
@@ -480,9 +469,13 @@ async function applyWrite(write: Write): Promise<WriteResult> {
       await storage.remove(screenshotPrefix + write.id);
       return;
     case 'create-collection': {
+      const name = cleanCollectionName(write.name);
+      if (await hasDuplicateCollectionName(name)) {
+        throw new Error('A collection with that name already exists.');
+      }
       const collection: Collection = {
         id: crypto.randomUUID(),
-        name: cleanCollectionName(write.name),
+        name,
         createdAt: new Date().toISOString(),
       };
       const updates: Record<string, unknown> = { [collectionPrefix + collection.id]: collection };
@@ -493,7 +486,11 @@ async function applyWrite(write: Write): Promise<WriteResult> {
     case 'rename-collection': {
       const existing = await getCollection(write.id);
       if (!existing) return;
-      const updated: Collection = { ...existing, name: cleanCollectionName(write.name) };
+      const name = cleanCollectionName(write.name);
+      if (await hasDuplicateCollectionName(name, existing.id)) {
+        throw new Error('A collection with that name already exists.');
+      }
+      const updated: Collection = { ...existing, name };
       await storage.set({ [collectionPrefix + updated.id]: updated });
       return updated;
     }
