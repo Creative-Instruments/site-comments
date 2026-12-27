@@ -13,6 +13,8 @@ const sessionPrefix = 'site-comments:phone-tab:';
 const transitions = new Map<number, Promise<PhoneViewState>>();
 const detaching = new Set<number>();
 const restoreDesktop = new Set<number>();
+const reloadWatch = new Map<number, ReturnType<typeof setTimeout>>();
+const reloadStartTimeout = 3_000;
 let phoneViewReady = Promise.resolve();
 
 function command<T>(tabId: number, method: string, params?: object): Promise<T> {
@@ -64,14 +66,21 @@ function noOwnedAttachment(error: unknown): boolean {
 }
 
 async function ownsAttachment(tabId: number): Promise<boolean> {
+  let timeout: ReturnType<typeof setTimeout> | undefined;
   try {
-    // Chrome's target list includes other debugger clients. This command is
-    // harmless and succeeds only for a session owned by this extension.
-    await command(tabId, 'Page.getLayoutMetrics');
+    // The command succeeds only for this extension's own debugger client.
+    await Promise.race([
+      command(tabId, 'Page.getLayoutMetrics'),
+      new Promise<never>((_, reject) => {
+        timeout = setTimeout(() => reject(new Error('Checking the debugger attachment timed out.')), 2_000);
+      }),
+    ]);
     return true;
   } catch (error) {
     if (noOwnedAttachment(error)) return false;
     throw error;
+  } finally {
+    clearTimeout(timeout);
   }
 }
 
@@ -107,21 +116,36 @@ async function viewState(tabId: number): Promise<PhoneViewState> {
   return savedState(tabId, session);
 }
 
+function clearReloadWatch(tabId: number): void {
+  clearTimeout(reloadWatch.get(tabId));
+  reloadWatch.delete(tabId);
+}
+
+function reloadPage(tabId: number): void {
+  clearReloadWatch(tabId);
+  const release = () => {
+    if (reloadWatch.get(tabId) !== watch) return;
+    clearReloadWatch(tabId);
+    restoreDesktop.delete(tabId);
+    void chrome.tabs.sendMessage(tabId, { type: 'site-comments:phone-reload-failed' }, { frameId: 0 }).catch(() => {});
+  };
+  // tabs.reload can succeed even if the user stays on a beforeunload prompt.
+  const watch = setTimeout(release, reloadStartTimeout);
+  reloadWatch.set(tabId, watch);
+  void chrome.tabs.reload(tabId).catch(release);
+}
+
 async function desktopPage(tabId: number, closeOverlay: boolean): Promise<void> {
   // The editor decides in the same document that receives the notice. It locks
   // new edits while a reload is pending. Without an overlay there is no draft.
+  clearReloadWatch(tabId);
   const keepPage = await chrome.tabs.sendMessage(tabId, {
     type: 'site-comments:phone-ended', closeOverlay,
   }, { frameId: 0 }).catch(() => false);
   if (keepPage === true) return;
 
   if (!closeOverlay) restoreDesktop.add(tabId);
-  try {
-    await chrome.tabs.reload(tabId);
-  } catch {
-    restoreDesktop.delete(tabId);
-    await chrome.tabs.sendMessage(tabId, { type: 'site-comments:phone-reload-failed' }, { frameId: 0 }).catch(() => {});
-  }
+  reloadPage(tabId);
 }
 
 async function detach(tabId: number): Promise<void> {
@@ -149,11 +173,12 @@ async function start(
   const { session, owned } = await currentSession(tabId);
   const window = session ? undefined : await chrome.windows.get((await chrome.tabs.get(tabId)).windowId);
   const zoom = session ? 1 : await chrome.tabs.getZoom(tabId);
+  const barAllowance = session || (await listSessions()).some(id => id !== tabId) ? 0 : 64;
   const next: Session = session ? { ...session, preset } : {
     preset,
     chromeWidth: Math.max(0, (window?.width ?? viewport.width) - viewport.width * zoom),
     // Keep room for Chrome's debugging bar, in addition to the existing browser controls.
-    chromeHeight: Math.max(0, (window?.height ?? viewport.height) - viewport.height * zoom) + 64,
+    chromeHeight: Math.max(0, (window?.height ?? viewport.height) - viewport.height * zoom) + barAllowance,
   };
   if (!owned) await chrome.debugger.attach({ tabId }, '1.3');
   try {
@@ -161,7 +186,7 @@ async function start(
     await chrome.storage.session.set({ [sessionPrefix + tabId]: next });
     await chrome.storage.local.set({ [preferenceKey]: preset });
     const state = await fitState(tabId, next);
-    await chrome.tabs.reload(tabId);
+    reloadPage(tabId);
     return state;
   } catch (error) {
     await detach(tabId);
@@ -217,7 +242,13 @@ export function registerPhoneView(ensureOverlay: (tabId: number) => Promise<void
 
       const change = async () => {
         if (message.action === 'desktop') {
-          if ((await currentSession(tabId)).owned) await stop(tabId, message.closeOverlay === true);
+          if ((await currentSession(tabId)).owned) {
+            await stop(tabId, message.closeOverlay === true);
+          } else if (message.closeOverlay === true) {
+            clearReloadWatch(tabId);
+            restoreDesktop.delete(tabId);
+            return { ...await savedState(tabId), closeOverlay: true };
+          }
         } else if (
           message.action === 'phone' && isPhonePreset(message.preset) && /^https?:/.test(sender.url ?? '') &&
           Number.isFinite(message.viewport?.width) && message.viewport.width > 0 &&
@@ -252,6 +283,7 @@ export function registerPhoneView(ensureOverlay: (tabId: number) => Promise<void
   });
 
   chrome.tabs.onUpdated.addListener((tabId, change) => {
+    if (change.status === 'loading') clearReloadWatch(tabId);
     if (change.status !== 'complete') return;
     void (async () => {
       await ready;
@@ -265,6 +297,7 @@ export function registerPhoneView(ensureOverlay: (tabId: number) => Promise<void
 
   chrome.tabs.onRemoved.addListener(tabId => {
     void forgetSession(tabId).catch(() => {});
+    clearReloadWatch(tabId);
     restoreDesktop.delete(tabId);
   });
 
@@ -281,6 +314,7 @@ export function registerPhoneView(ensureOverlay: (tabId: number) => Promise<void
 }
 
 export async function capturePhoneView(tabId: number, geometry: CaptureGeometry): Promise<string | undefined> {
+  if (!await readSession(tabId)) return;
   await phoneViewReady;
   if (!await readSession(tabId)) return;
   const viewport = geometry.visualViewport;
@@ -295,7 +329,7 @@ export async function capturePhoneView(tabId: number, geometry: CaptureGeometry)
   const { data } = await command<{ data: string }>(tabId, 'Page.captureScreenshot', {
     format: 'png',
     fromSurface: true,
-    captureBeyondViewport: true,
+    captureBeyondViewport: false,
     clip: { x: pageLeft + crop.x, y: pageTop + crop.y, width: crop.width, height: crop.height, scale },
   });
   return `data:image/png;base64,${data}`;

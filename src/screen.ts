@@ -21,4 +21,4 @@ export interface PhoneViewState {
   enlarge?: boolean;
 }
 
-export type PhoneViewResponse = PhoneViewState & { error?: string };
+export type PhoneViewResponse = PhoneViewState & { error?: string; closeOverlay?: boolean };

@@ -173,8 +173,15 @@ test('renders mobile HTML, saves a DPR 3 pin crop, and exports its width and pre
   }) as Promise<{ data: string }>, tabId);
   await writeFile(testInfo.outputPath('phone-editor.png'), Buffer.from(evidence.data, 'base64'));
   expect(await page.evaluate(() => innerWidth)).toBe(393);
+  await page.evaluate(() => {
+    Reflect.set(window, 'captureResizes', 0);
+    const count = () => Reflect.set(window, 'captureResizes', Reflect.get(window, 'captureResizes') + 1);
+    window.addEventListener('resize', count);
+    window.visualViewport?.addEventListener('resize', count);
+  });
   await tap(worker, tabId, role('Save'));
   await expect(editor).toBeHidden();
+  expect(await page.evaluate(() => Reflect.get(window, 'captureResizes'))).toBe(0);
   const shot = await worker.evaluate(async () => {
     const key = (await chrome.storage.local.getKeys()).find(key => key.startsWith('site-comments:shot:'));
     return key ? (await chrome.storage.local.get(key))[key] as string : '';
@@ -185,6 +192,11 @@ test('renders mobile HTML, saves a DPR 3 pin crop, and exports its width and pre
   expect(pixels.green).toBeGreaterThan(pixels.width * pixels.height * .55);
   expect(pixels.purple).toBeGreaterThan(300);
   expect(pixels.purpleAtTop).toBeLessThan(20);
+  await tap(worker, tabId, role('Comment 1'));
+  await tap(worker, tabId, role('Retake screenshot'));
+  await expect(role('Retake screenshot')).toBeEnabled();
+  expect(await page.evaluate(() => Reflect.get(window, 'captureResizes'))).toBe(0);
+  await tap(worker, tabId, role('Cancel'));
 
   const openingList = page.context().waitForEvent('page');
   await tap(worker, tabId, role('Open list'));
@@ -251,6 +263,12 @@ test('keeps emulation across sites, waits for a new toolbar grant, and detaches 
   const role = (name: string) => page.getByRole('button', { name, exact: true });
   await role('Phone view').click();
   await expect(role('Desktop view')).toBeEnabled();
+  const toolbar = page.getByRole('toolbar', { name: 'Site Comments' });
+  expect((await toolbar.boundingBox())!.height).toBeLessThanOrEqual(55);
+  await expect(role('Move toolbar to bottom')).toHaveAttribute('title', 'Move toolbar to bottom');
+  await tap(worker, tabId, role('Move toolbar to bottom'));
+  await expect(role('Move toolbar to top')).toBeVisible();
+  expect((await toolbar.boundingBox())!.y).toBeGreaterThan(780);
   await phoneTouch(worker, tabId, 'touchStart', [{ x: 120, y: 560 }]);
   for (const y of [535, 510, 475, 450]) await phoneTouch(worker, tabId, 'touchMove', [{ x: 120, y }]);
   await phoneTouch(worker, tabId, 'touchEnd', []);
@@ -259,6 +277,8 @@ test('keeps emulation across sites, waits for a new toolbar grant, and detaches 
     .toEqual({ touchstart: 0, touchend: 0 });
   await page.reload();
   await expect(page.getByRole('heading', { name: 'Mobile page from server' })).toBeVisible();
+  await expect(role('Move toolbar to top')).toBeVisible();
+  expect((await toolbar.boundingBox())!.y).toBeGreaterThan(780);
   await expect(role('Desktop view')).toBeEnabled();
   await page.evaluate(() => scrollTo(0, 0));
   await tap(worker, tabId, role('Use the page'));
@@ -453,4 +473,54 @@ test('a saved pin cannot reopen its editor while Chrome is applying phone metric
   });
   expect(stored).toHaveLength(1);
   expect(stored[0]).toMatchObject({ text: 'Original text' });
+});
+
+test('choosing Stay in either direction unlocks the toolbar when no reload starts', async ({ setupPhone }) => {
+  const { page, worker, tabId } = await setupPhone();
+  const role = (name: string) => page.getByRole('button', { name, exact: true });
+  await page.evaluate(() => {
+    document.documentElement.dataset.original = 'yes';
+    window.addEventListener('beforeunload', event => {
+      event.preventDefault();
+      event.returnValue = '';
+    });
+  });
+  const stay = async (activate: () => Promise<void>) => {
+    const handled = page.waitForEvent('dialog').then(async dialog => {
+      expect(dialog.type()).toBe('beforeunload');
+      await dialog.dismiss();
+    });
+    await Promise.all([handled, activate()]);
+    await expect(page.getByText('Reload when you’re ready.', { exact: true })).toBeVisible();
+    await expect(page.locator('html')).toHaveAttribute('data-original', 'yes');
+  };
+
+  await stay(() => role('Phone view').click());
+  await expect(role('Desktop view')).toBeEnabled();
+  await tap(worker, tabId, page.locator('#target'), { x: 155, y: 110 });
+  await expect(page.getByRole('textbox', { name: 'Comment 1', exact: true })).toBeVisible();
+  await tap(worker, tabId, role('Cancel'));
+
+  await stay(() => tap(worker, tabId, role('Desktop view')));
+  await expect(role('Phone view')).toBeEnabled();
+  await expect.poll(() => extensionAttached(worker, tabId)).toBe(false);
+  await page.locator('#target').click({ position: { x: 155, y: 110 } });
+  await expect(page.getByRole('textbox', { name: 'Comment 1', exact: true })).toBeVisible();
+});
+
+test('Done closes the overlay and detaches before the reload watchdog expires', async ({ setupPhone }) => {
+  const { page, worker, tabId } = await setupPhone();
+  const role = (name: string) => page.getByRole('button', { name, exact: true });
+  await page.evaluate(() => {
+    window.addEventListener('beforeunload', event => {
+      event.preventDefault();
+      event.returnValue = '';
+    });
+  });
+  page.on('dialog', dialog => void dialog.dismiss());
+  await role('Phone view').click();
+  await expect(role('Desktop view')).toBeDisabled();
+  await tap(worker, tabId, role('Done'));
+  await expect(page.getByRole('toolbar', { name: 'Site Comments' })).toBeHidden();
+  await expect.poll(() => extensionAttached(worker, tabId)).toBe(false);
 });

@@ -4,7 +4,7 @@ Phone view uses Chrome’s iPhone or Android settings on the current tab. The si
 
 ## Sub-features
 
-- `phone-mobile-rendering` applies the preset and reloads the site. The preset menu remembers the last choice.
+- `phone-mobile-rendering` applies the preset and reloads the site. The preset menu remembers the last choice, and the compact phone toolbar remembers whether it sits at the top or bottom.
 - `phone-crop-and-label` saves the visible pin and correct crop with the toolbar and editor hidden. The editor and exports show the width and preset.
 - `phone-desktop-and-draft` returns to desktop through **Desktop view** or Chrome’s **Cancel** button and keeps unsaved text open.
 - `phone-navigation-and-touch` keeps phone rendering on reload and links. Tap-to-pin and scroll work without sending touchstart or touchend to the page while commenting.
@@ -62,7 +62,7 @@ Preconditions:
   verify cleanup --run-id RUN_ID
   ```
 
-- **Verify pixels, exports, delayed reloads, window moves, worker recovery, scroll, and tab close.** Run `npm run test:e2e -- phone-view.spec.ts` under the shared test lock. This uses a native Chromium viewport and real debugger attachment, including touch input and a check of the stored screenshot pixels. If the runner cannot click the preview while emulated, use this suite for those checks and report the runner limitation.
+- **Verify pixels, exports, delayed reloads, window moves, worker recovery, canceled reloads, toolbar position, scroll, and tab close.** Run `npm run test:e2e -- phone-view.spec.ts` under the shared test lock. This uses a native Chromium viewport and real debugger attachment, including touch input and a check of the stored screenshot pixels. If the runner cannot click the preview while emulated, use this suite for those checks and report the runner limitation.
 
 ## Gotchas
 

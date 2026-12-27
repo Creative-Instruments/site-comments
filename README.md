@@ -50,7 +50,7 @@ Follow the same Chrome installation steps and select the generated `dist/` folde
 ## Phone view
 
 1. Open Site Comments on a website. Choose **iPhone** or **Android** in the **Phone preset** menu and click **Phone view**. Chrome applies the phone's screen size, pixel density, user agent, and touch settings. The page reloads so sites can send their mobile version. Site Comments remembers the last preset.
-2. Place pins and save as usual. New comments show their screen size in the editor, list, and exports. Enlarge the Chrome window if the toolbar says the preview is clipped.
+2. Place pins and save as usual. New comments show their screen size in the editor, list, and exports. Use **Move toolbar to bottom** or **Move toolbar to top** to uncover the part of the page you want to pin. Site Comments remembers the toolbar position. Enlarge the Chrome window if the preview is clipped.
 3. Click **Desktop view** or **Cancel** in Chrome's debugging bar to return to desktop. If you have a draft, Site Comments keeps the page and your text open. Reload when you're ready to fetch the desktop page. After following a link to a different site in Phone view, click the Site Comments toolbar icon to start commenting there.
 
 Chrome uses its debugger permission to apply these phone settings and capture the right part of the preview. Installing or updating to version 0.4.0 adds that permission. Chrome describes it as **Access the page debugger backend** and **Read and change all your data on all websites**. Site Comments uses it only while Phone view is active in a tab, and Chrome shows a debugging bar while it is attached. Everything stays in your browser.

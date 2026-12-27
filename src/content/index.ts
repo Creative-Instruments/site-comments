@@ -32,6 +32,7 @@ declare const __SITE_COMMENTS_TEST__: boolean;
 
 const ALT_CLICK_EVENTS = new Set(['pointerdown', 'pointerup', 'mousedown', 'mouseup', 'click']);
 const NEW_COLLECTION_VALUE = '__new__';
+const toolbarPositionKey = 'site-comments:phone-toolbar-bottom';
 
 interface Pin {
   comment: Comment;
@@ -46,6 +47,23 @@ function button(text: string): HTMLButtonElement {
   control.type = 'button';
   control.textContent = text;
   return control;
+}
+
+function iconControl(control: HTMLButtonElement, label: string, glyph: string, compact: boolean): void {
+  control.textContent = compact ? glyph : label;
+  control.setAttribute('aria-label', label);
+  control.title = label;
+}
+
+function picker(control: HTMLSelectElement, glyph: string, label: string): HTMLDivElement {
+  const wrapper = document.createElement('div');
+  wrapper.className = 'bar-picker';
+  const icon = document.createElement('span');
+  icon.textContent = glyph;
+  icon.setAttribute('aria-hidden', 'true');
+  control.title = label;
+  wrapper.append(icon, control);
+  return wrapper;
 }
 
 function setPinNumber(pin: HTMLButtonElement, number: number, collectionName?: string): void {
@@ -65,6 +83,11 @@ class CommentMode {
   private readonly bar = document.createElement('div');
   private readonly phoneButton = button('Phone view');
   private readonly presetSelect = document.createElement('select');
+  private readonly moveToolbar = button('Move toolbar to bottom');
+  private readonly openListButton = button('Open list');
+  private readonly doneButton = button('Done');
+  private toolbarBottom = false;
+  private movedToolbar = false;
   private readonly phoneNotice = document.createElement('span');
   private readonly fitNotice = document.createElement('span');
   private phoneState: PhoneViewState = { preset: 'iphone' };
@@ -150,10 +173,11 @@ class CommentMode {
     const mode = document.createElement('span');
     mode.hidden = true;
     mode.textContent = 'Using the page';
+    mode.className = 'bar-mode';
     this.usePage.setAttribute('aria-pressed', 'false');
     this.usePage.addEventListener('click', () => {
       this.usingPage = !this.usingPage;
-      this.usePage.textContent = this.usingPage ? 'Back to commenting' : 'Use the page';
+      this.renderPhoneState();
       this.usePage.setAttribute('aria-pressed', String(this.usingPage));
       mode.hidden = !this.usingPage;
       if (this.usingPage) this.removeCursor();
@@ -182,16 +206,26 @@ class CommentMode {
     this.newCollectionForm.append(this.newCollectionInput, this.newCollectionCreate, this.newCollectionCancel);
     this.renderCollectionOptions();
 
-    const done = button('Done');
-    done.className = 'primary';
-    done.addEventListener('click', () => void this.finish());
-    const open = button('Open list');
-    open.addEventListener('click', () => void this.openList());
+    this.doneButton.className = 'primary';
+    this.doneButton.addEventListener('click', () => void this.finish());
+    this.openListButton.addEventListener('click', () => void this.openList());
+    this.moveToolbar.addEventListener('click', () => {
+      this.movedToolbar = true;
+      this.toolbarBottom = !this.toolbarBottom;
+      this.renderPhoneState();
+      void chrome.storage.local.set({ [toolbarPositionKey]: this.toolbarBottom }).catch(() => {});
+    });
+    void chrome.storage.local.get(toolbarPositionKey).then(items => {
+      if (this.movedToolbar || this.abort.signal.aborted) return;
+      this.toolbarBottom = items[toolbarPositionKey] === true;
+      this.renderPhoneState();
+    }).catch(() => {});
     this.status.className = 'status';
     this.status.setAttribute('role', 'status');
     const actions = document.createElement('div');
     actions.className = 'bar-actions';
-    actions.append(this.usePage, this.phoneButton, this.presetSelect, open, done);
+    actions.append(this.usePage, this.phoneButton, picker(this.presetSelect, '▯', 'Phone preset'),
+      this.openListButton, this.moveToolbar, this.doneButton);
     this.phoneButton.addEventListener('click', () => {
       void this.changePhoneView(this.phoneState.active ? 'desktop' : 'phone');
     });
@@ -208,7 +242,10 @@ class CommentMode {
     this.phoneNotice.className = this.fitNotice.className = 'status';
     this.phoneNotice.setAttribute('role', 'status');
     this.fitNotice.setAttribute('role', 'status');
-    bar.append(title, mode, this.collectionSelect, this.newCollectionForm, actions, this.status, this.phoneNotice, this.fitNotice);
+    const extras = document.createElement('div');
+    extras.className = 'bar-extras';
+    extras.append(this.newCollectionForm, this.status, this.phoneNotice, this.fitNotice);
+    bar.append(title, mode, picker(this.collectionSelect, '▤', 'Collection'), actions, extras);
     this.renderPhoneState();
 
     this.draftPin.className = 'pin draft';
@@ -300,7 +337,16 @@ class CommentMode {
   private renderPhoneState(): void {
     const { active, preset, enlarge } = this.phoneState;
     this.phoneButton.hidden = this.presetSelect.hidden = !/^https?:$/.test(location.protocol);
-    this.phoneButton.textContent = active ? 'Desktop view' : 'Phone view';
+    const compact = Boolean(active);
+    this.bar.classList.toggle('phone-toolbar', compact);
+    this.bar.classList.toggle('toolbar-bottom', compact && this.toolbarBottom);
+    iconControl(this.usePage, this.usingPage ? 'Back to commenting' : 'Use the page', this.usingPage ? '✎' : '↖', compact);
+    iconControl(this.phoneButton, active ? 'Desktop view' : 'Phone view', '▣', compact);
+    iconControl(this.openListButton, 'Open list', '☷', compact);
+    iconControl(this.doneButton, 'Done', '✓', compact);
+    this.moveToolbar.hidden = !compact;
+    iconControl(this.moveToolbar, this.toolbarBottom ? 'Move toolbar to top' : 'Move toolbar to bottom',
+      this.toolbarBottom ? '↑' : '↓', compact);
     this.phoneButton.disabled = this.presetSelect.disabled = this.phoneBusy || this.capturing || this.reloading;
     this.presetSelect.value = preset;
     this.editor.setBusy(this.busy || this.phoneBusy || this.reloading);
@@ -309,8 +355,7 @@ class CommentMode {
   }
 
   private async finish(): Promise<void> {
-    if (this.phoneBusy || this.reloading) return;
-    if (this.phoneState.active) {
+    if (this.phoneState.active || this.phoneBusy || this.reloading) {
       await this.changePhoneView('desktop', true);
     } else {
       this.onDone();
@@ -318,7 +363,7 @@ class CommentMode {
   }
 
   private async changePhoneView(action: 'state' | 'phone' | 'desktop' | 'preset', closeOverlay = false): Promise<void> {
-    if ((action !== 'state' && this.phoneBusy) || this.capturing || this.reloading) return;
+    if (!closeOverlay && ((action !== 'state' && this.phoneBusy) || this.capturing || this.reloading)) return;
     const preset = this.presetSelect.value;
     if (!isPhonePreset(preset)) return;
     if (action === 'phone' && this.hasUnsavedWork()) {
@@ -337,7 +382,16 @@ class CommentMode {
       if (!this.abort.signal.aborted) {
         this.phoneState = response;
         if (response.error) this.phoneNotice.textContent = response.error;
-        else if (action === 'phone' && response.active === preset) this.reloading = true;
+        else if (response.closeOverlay) {
+          if (this.hasUnsavedWork()) {
+            this.reloading = false;
+            this.phoneNotice.textContent = 'Desktop view is on. Reload when you’re ready.';
+          } else {
+            this.onDone();
+          }
+        } else if (action === 'phone' && response.active === preset) {
+          this.reloading = true;
+        }
       }
     } catch (error) {
       if (this.checkContext(error) && action !== 'state') this.phoneNotice.textContent = 'Could not change Phone view.';
@@ -355,7 +409,7 @@ class CommentMode {
     if (sender.id !== this.runtime?.id || !message) return;
     switch (message.type) {
       case 'site-comments:toggle-overlay':
-        if (!this.phoneBusy) void this.finish();
+        void this.finish();
         sendResponse(true);
         return;
       case 'site-comments:phone-fit':
