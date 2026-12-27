@@ -1,9 +1,15 @@
-import { normalizePageUrl, type Comment } from '../store';
+import { normalizePageUrl, siteKey, siteName, type Comment } from '../store';
 
 export interface PageGroup {
   url: string;
   title: string;
   comments: Comment[];
+}
+
+export interface SiteGroup {
+  site: string;
+  name: string;
+  pages: PageGroup[];
 }
 
 export interface ClipboardImage {
@@ -12,9 +18,13 @@ export interface ClipboardImage {
   height?: number;
 }
 
+function compareComments(a: Comment, b: Comment): number {
+  return a.number - b.number || a.createdAt.localeCompare(b.createdAt);
+}
+
 export function groupComments(comments: readonly Comment[]): PageGroup[] {
   const groups = new Map<string, PageGroup>();
-  for (const comment of [...comments].sort((a, b) => a.number - b.number)) {
+  for (const comment of [...comments].sort(compareComments)) {
     const url = normalizePageUrl(comment.pageUrl);
     let group = groups.get(url);
     if (!group) {
@@ -24,6 +34,24 @@ export function groupComments(comments: readonly Comment[]): PageGroup[] {
     group.comments.push(comment);
   }
   return [...groups.values()];
+}
+
+export function groupCommentsBySite(comments: readonly Comment[]): SiteGroup[] {
+  const bySite = new Map<string, Comment[]>();
+  for (const comment of [...comments].sort(compareComments)) {
+    const key = siteKey(comment.pageUrl);
+    let bucket = bySite.get(key);
+    if (!bucket) {
+      bucket = [];
+      bySite.set(key, bucket);
+    }
+    bucket.push(comment);
+  }
+  return [...bySite.entries()].map(([site, items]) => ({
+    site,
+    name: siteName(site),
+    pages: groupComments(items),
+  }));
 }
 
 export function pageLink(address: string): string | undefined {
@@ -43,18 +71,28 @@ function escapeMarkdown(value: string): string {
   return value.replace(/[!-/:-@\[-`{-~]/g, '\\$&');
 }
 
-export function toMarkdown(groups: readonly PageGroup[], site: string): string {
-  const pages = groups.map(({ title, url, comments }) => {
-    const label = escapeMarkdown(title.replace(/\s+/g, ' '));
-    const href = pageLink(url)?.replace(/[<>\\]/g, (character) => encodeURIComponent(character));
-    const heading = href ? `[${label}](<${href}>)` : label;
-    const notes = comments.map(({ number, done, text }) => {
-      const lines = text.split(/\r\n?|\n/).map(escapeMarkdown);
-      return `- **#${number}** ${done ? '(Done) ' : ''}${lines.join('  \n  ')}`;
-    });
-    return [`## ${heading}`, '', ...notes].join('\n');
+function renderMarkdownPage(group: PageGroup, headingPrefix: string): string {
+  const label = escapeMarkdown(group.title.replace(/\s+/g, ' '));
+  const href = pageLink(group.url)?.replace(/[<>\\]/g, (character) => encodeURIComponent(character));
+  const heading = href ? `[${label}](<${href}>)` : label;
+  const notes = group.comments.map(({ number, done, text }) => {
+    const lines = text.split(/\r\n?|\n/).map(escapeMarkdown);
+    return `- **#${number}** ${done ? '(Done) ' : ''}${lines.join('  \n  ')}`;
   });
+  return [`${headingPrefix} ${heading}`, '', ...notes].join('\n');
+}
+
+export function toMarkdown(groups: readonly PageGroup[], site: string): string {
+  const pages = groups.map((group) => renderMarkdownPage(group, '##'));
   return [`# Site Comments for ${escapeMarkdown(site)}`, ...pages].join('\n\n');
+}
+
+export function toCollectionMarkdown(sites: readonly SiteGroup[], collectionName: string): string {
+  const sections = sites.map(({ name, pages }) => {
+    const renderedPages = pages.map((page) => renderMarkdownPage(page, '###'));
+    return [`## ${escapeMarkdown(name)}`, ...renderedPages].join('\n\n');
+  });
+  return [`# Site Comments: ${escapeMarkdown(collectionName)}`, ...sections].join('\n\n');
 }
 
 function escapeHtml(text: string): string {
@@ -73,28 +111,48 @@ function formatSizeAttributes(width?: number, height?: number): string {
   return ` width="${Math.round(width)}" height="${Math.round(height)}"`;
 }
 
+function renderHtmlPage(
+  group: PageGroup,
+  screenshots: ReadonlyMap<string, string | ClipboardImage>,
+  allowScreenshot: (data: string | undefined) => data is string,
+  headingTag: 'h2' | 'h3',
+): string {
+  const address = escapeHtml(group.url);
+  const href = pageLink(group.url);
+  const link = href ? `<a href="${escapeHtml(href)}">${address}</a>` : address;
+  const notes = group.comments.map(({ id, number, done, text }) => {
+    const entry = screenshots.get(id);
+    const screenshot = typeof entry === 'string' ? entry : entry?.dataUrl;
+    const sizeAttributes = typeof entry === 'string' || !entry ? '' : formatSizeAttributes(entry.width, entry.height);
+    const image = allowScreenshot(screenshot)
+      ? `\n<p><img src="${screenshot}" alt="Screenshot for comment ${number}"${sizeAttributes} style="max-width:100%;height:auto"></p>`
+      : '';
+    return `<p><strong>#${number}</strong>${done ? ' (Done)' : ''} ${escapeHtml(text).replace(/\r\n?|\n/g, '<br>')}</p>${image}`;
+  });
+  return [`<${headingTag}>${escapeHtml(group.title)}</${headingTag}>`, `<p>${link}</p>`, ...notes].join('\n');
+}
+
 function renderHtml(
   groups: readonly PageGroup[],
   screenshots: ReadonlyMap<string, string | ClipboardImage>,
   site: string,
   allowScreenshot: (data: string | undefined) => data is string,
 ): string {
-  const pages = groups.map(({ title, url, comments }) => {
-    const address = escapeHtml(url);
-    const href = pageLink(url);
-    const link = href ? `<a href="${escapeHtml(href)}">${address}</a>` : address;
-    const notes = comments.map(({ id, number, done, text }) => {
-      const entry = screenshots.get(id);
-      const screenshot = typeof entry === 'string' ? entry : entry?.dataUrl;
-      const sizeAttributes = typeof entry === 'string' || !entry ? '' : formatSizeAttributes(entry.width, entry.height);
-      const image = allowScreenshot(screenshot)
-        ? `\n<p><img src="${screenshot}" alt="Screenshot for comment ${number}"${sizeAttributes} style="max-width:100%;height:auto"></p>`
-        : '';
-      return `<p><strong>#${number}</strong>${done ? ' (Done)' : ''} ${escapeHtml(text).replace(/\r\n?|\n/g, '<br>')}</p>${image}`;
-    });
-    return [`<h2>${escapeHtml(title)}</h2>`, `<p>${link}</p>`, ...notes].join('\n');
-  });
+  const pages = groups.map((group) => renderHtmlPage(group, screenshots, allowScreenshot, 'h2'));
   return [`<h1>Site Comments for ${escapeHtml(site)}</h1>`, ...pages].join('\n\n');
+}
+
+function renderCollectionHtml(
+  sites: readonly SiteGroup[],
+  screenshots: ReadonlyMap<string, string | ClipboardImage>,
+  collectionName: string,
+  allowScreenshot: (data: string | undefined) => data is string,
+): string {
+  const sections = sites.map(({ name, pages }) => {
+    const renderedPages = pages.map((page) => renderHtmlPage(page, screenshots, allowScreenshot, 'h3'));
+    return [`<h2>${escapeHtml(name)}</h2>`, ...renderedPages].join('\n\n');
+  });
+  return [`<h1>Site Comments: ${escapeHtml(collectionName)}</h1>`, ...sections].join('\n\n');
 }
 
 export function toHtml(groups: readonly PageGroup[], screenshots: ReadonlyMap<string, string>, site: string): string {
@@ -109,13 +167,29 @@ export function toClipboardHtml(
   return renderHtml(groups, screenshots, site, isClipboardScreenshot);
 }
 
-export function toHtmlFile(groups: readonly PageGroup[], screenshots: ReadonlyMap<string, string>, site: string): string {
+export function toCollectionHtml(
+  sites: readonly SiteGroup[],
+  screenshots: ReadonlyMap<string, string>,
+  collectionName: string,
+): string {
+  return renderCollectionHtml(sites, screenshots, collectionName, isScreenshot);
+}
+
+export function toCollectionClipboardHtml(
+  sites: readonly SiteGroup[],
+  screenshots: ReadonlyMap<string, string | ClipboardImage>,
+  collectionName: string,
+): string {
+  return renderCollectionHtml(sites, screenshots, collectionName, isClipboardScreenshot);
+}
+
+function wrapHtmlDocument(title: string, body: string): string {
   return `<!doctype html>
 <html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Site Comments for ${escapeHtml(site)}</title>
+<title>${escapeHtml(title)}</title>
 <style>
   :root {
     color-scheme: light;
@@ -126,6 +200,7 @@ export function toHtmlFile(groups: readonly PageGroup[], screenshots: ReadonlyMa
   body { max-width: 52rem; margin: 2rem auto; padding: 0 1rem; overflow-wrap: anywhere; }
   h1 { border-top: 8px solid #f000c8; padding-top: .5rem; color: #240d68; letter-spacing: -.04em; line-height: 1.15; }
   h2 { margin-top: 2rem; line-height: 1.25; }
+  h3 { margin-top: 1.25rem; line-height: 1.25; }
   a { color: #240d68; text-underline-offset: .18em; }
   a:hover { text-decoration-thickness: 2px; }
   a:focus-visible { outline: 2px solid #140b2e; outline-offset: 3px; box-shadow: 0 0 0 7px #adf12a; }
@@ -133,8 +208,20 @@ export function toHtmlFile(groups: readonly PageGroup[], screenshots: ReadonlyMa
 </style>
 </head>
 <body>
-${toHtml(groups, screenshots, site)}
+${body}
 </body>
 </html>
 `;
+}
+
+export function toHtmlFile(groups: readonly PageGroup[], screenshots: ReadonlyMap<string, string>, site: string): string {
+  return wrapHtmlDocument(`Site Comments for ${site}`, toHtml(groups, screenshots, site));
+}
+
+export function toCollectionHtmlFile(
+  sites: readonly SiteGroup[],
+  screenshots: ReadonlyMap<string, string>,
+  collectionName: string,
+): string {
+  return wrapHtmlDocument(`Site Comments: ${collectionName}`, toCollectionHtml(sites, screenshots, collectionName));
 }

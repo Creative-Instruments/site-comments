@@ -1,34 +1,105 @@
-import { clearAll, clearSite, deleteComment, getList, getScreenshot, siteKey, siteName, subscribe, update, type Comment } from '../store';
+import {
+  clearAll,
+  clearSite,
+  deleteCollection,
+  deleteComment,
+  getCollectionList,
+  getList,
+  getScreenshot,
+  listCollections,
+  renameCollection,
+  siteKey,
+  siteName,
+  subscribe,
+  update,
+  type Collection,
+  type Comment,
+} from '../store';
 import { prepareClipboardScreenshots, screenshotDataUrlToPngBlob } from './clipboard-images';
-import { groupComments, isScreenshot, pageLink, toClipboardHtml, toHtmlFile, toMarkdown, type PageGroup } from './export';
+import {
+  groupComments,
+  groupCommentsBySite,
+  isScreenshot,
+  pageLink,
+  toClipboardHtml,
+  toCollectionClipboardHtml,
+  toCollectionHtmlFile,
+  toCollectionMarkdown,
+  toHtmlFile,
+  toMarkdown,
+  type PageGroup,
+  type SiteGroup,
+} from './export';
 import './list.css';
 
+const titleHeading = document.querySelector<HTMLHeadingElement>('#title')!;
 const count = document.querySelector<HTMLParagraphElement>('#count')!;
 const status = document.querySelector<HTMLParagraphElement>('#status')!;
 const empty = document.querySelector<HTMLParagraphElement>('#empty')!;
 const groupList = document.querySelector<HTMLDivElement>('#groups')!;
+const collectionsSection = document.querySelector<HTMLElement>('#collections-section')!;
+const collectionList = document.querySelector<HTMLUListElement>('#collections')!;
+const sitesSection = document.querySelector<HTMLElement>('#sites-section')!;
+const sitesHeading = document.querySelector<HTMLHeadingElement>('#sites-heading')!;
 const siteList = document.querySelector<HTMLUListElement>('#sites')!;
+const collectionTemplate = document.querySelector<HTMLTemplateElement>('#collection-row')!;
 const siteTemplate = document.querySelector<HTMLTemplateElement>('#site-row')!;
+const siteGroupTemplate = document.querySelector<HTMLTemplateElement>('#site-group')!;
 const groupTemplate = document.querySelector<HTMLTemplateElement>('#page-group')!;
+const collectionGroupTemplate = document.querySelector<HTMLTemplateElement>('#collection-page-group')!;
 const commentTemplate = document.querySelector<HTMLTemplateElement>('#comment')!;
 const hideDone = document.querySelector<HTMLInputElement>('#hide-done')!;
 const clear = document.querySelector<HTMLButtonElement>('#clear')!;
 const copyRich = document.querySelector<HTMLButtonElement>('#copy-rich')!;
 const copyMarkdown = document.querySelector<HTMLButtonElement>('#copy-markdown')!;
 const saveHtml = document.querySelector<HTMLButtonElement>('#save-html')!;
+const allSitesLink = document.querySelector<HTMLAnchorElement>('#all-sites')!;
+const exportsBar = document.querySelector<HTMLElement>('#exports')!;
+const siteFilter = document.querySelector<HTMLElement>('#site-filter')!;
 const formatTime = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' });
-const site = new URL(location.href).searchParams.get('site') || undefined;
-const name = site === undefined ? 'All sites' : siteName(site);
 
-document.title = `${name} | Site Comments`;
-document.querySelector('#title')!.textContent = name;
-for (const id of ['all-sites', 'exports', 'site-filter']) {
-  document.querySelector<HTMLElement>(`#${id}`)!.hidden = site === undefined;
+const searchParams = new URL(location.href).searchParams;
+const collectionId = searchParams.get('collection') || undefined;
+const site = collectionId === undefined ? (searchParams.get('site') || undefined) : undefined;
+const mode: 'all' | 'site' | 'collection' = collectionId !== undefined ? 'collection' : site !== undefined ? 'site' : 'all';
+
+let currentCollection: Collection | undefined;
+let collections: Collection[] = [];
+let collectionsById = new Map<string, Collection>();
+let pageTitle = mode === 'all' ? 'All sites' : mode === 'site' ? siteName(site!) : 'Collection';
+
+function updateHeader(): void {
+  if (mode === 'all') {
+    pageTitle = 'All sites';
+    allSitesLink.hidden = true;
+    exportsBar.hidden = true;
+    siteFilter.hidden = true;
+    clear.hidden = false;
+    clear.textContent = 'Clear all';
+  } else if (mode === 'site') {
+    pageTitle = siteName(site!);
+    allSitesLink.hidden = false;
+    exportsBar.hidden = false;
+    siteFilter.hidden = false;
+    clear.hidden = false;
+    clear.textContent = 'Clear this site';
+  } else {
+    pageTitle = currentCollection ? currentCollection.name : 'Collection not found';
+    allSitesLink.hidden = false;
+    exportsBar.hidden = !currentCollection;
+    siteFilter.hidden = !currentCollection;
+    clear.hidden = !currentCollection;
+    clear.textContent = 'Delete collection';
+  }
+  document.title = `${pageTitle} | Site Comments`;
+  titleHeading.textContent = pageTitle;
 }
-siteList.hidden = site !== undefined;
-if (site !== undefined) clear.textContent = 'Clear this site';
 
+updateHeader();
+
+const collectionRows = new Map<string, HTMLElement>();
 const siteRows = new Map<string, HTMLElement>();
+const siteSections = new Map<string, HTMLElement>();
 const sections = new Map<string, HTMLElement>();
 const cards = new Map<string, HTMLElement>();
 const busy = new WeakSet<HTMLButtonElement | HTMLInputElement>();
@@ -45,10 +116,12 @@ const screenshotObserver = new IntersectionObserver((entries) => {
 
 let comments: Comment[] = [];
 let shownGroups: PageGroup[] = [];
+let shownSiteGroups: SiteGroup[] = [];
 let refreshVersion = 0;
 let hasLoaded = false;
 let canClear = false;
 const deletedWhileEditing = 'This comment was deleted in another tab.';
+const collectionDeletedWhileEditing = 'This collection was deleted in another tab.';
 
 function stopObserving(target: Element): void {
   pendingScreenshots.delete(target);
@@ -94,10 +167,23 @@ async function run(control: HTMLButtonElement | HTMLInputElement, action: () => 
 }
 
 function populateCard(card: HTMLElement, comment: Comment, screenshotChanged: boolean): void {
-  const time = card.querySelector('time')!;
+  const header = card.querySelector('.comment-header')!;
+  const numberHeading = header.querySelector('.comment-number')!;
+  const time = header.querySelector('time')!;
   time.dateTime = comment.createdAt;
   time.textContent = formatTime.format(new Date(comment.createdAt));
-  card.querySelector('h3')!.textContent = `#${comment.number}`;
+  numberHeading.textContent = `#${comment.number}`;
+  const existingLabel = header.querySelector<HTMLAnchorElement>('.collection-label');
+  const collection = mode === 'site' && comment.collectionId ? collectionsById.get(comment.collectionId) : undefined;
+  if (collection) {
+    const label = existingLabel ?? document.createElement('a');
+    label.className = 'collection-label';
+    label.textContent = collection.name;
+    label.href = `list.html?${new URLSearchParams({ collection: collection.id })}`;
+    if (!existingLabel) numberHeading.after(label);
+  } else if (existingLabel) {
+    existingLabel.remove();
+  }
   card.querySelector('.comment-text')!.textContent = comment.text;
   card.querySelector<HTMLInputElement>('input')!.checked = comment.done;
   card.querySelector<HTMLButtonElement>('.copy-screenshot')!.hidden = !comment.hasScreenshot;
@@ -115,6 +201,12 @@ function populateCard(card: HTMLElement, comment: Comment, screenshotChanged: bo
 
 function createCard({ id, number }: Comment): HTMLElement {
   const card = commentTemplate.content.firstElementChild!.cloneNode(true) as HTMLElement;
+  if (mode === 'collection') {
+    const existingHeading = card.querySelector('.comment-number')!;
+    const heading = document.createElement('h4');
+    heading.className = 'comment-number';
+    existingHeading.replaceWith(heading);
+  }
   const done = card.querySelector<HTMLInputElement>('input')!;
   const copyScreenshot = card.querySelector<HTMLButtonElement>('.copy-screenshot')!;
   const edit = card.querySelector<HTMLButtonElement>('.edit')!;
@@ -209,7 +301,98 @@ function quantity(total: number, noun: string): string {
   return `${total} ${noun}${total === 1 ? '' : 's'}`;
 }
 
-function renderSites(): void {
+function deleteCollectionPrompt(commentCount: number): string {
+  if (commentCount === 0) return 'Delete the collection? This cannot be undone.';
+  return `Delete the collection and its ${quantity(commentCount, 'comment')}? This cannot be undone.`;
+}
+
+function createCollectionRow(collectionIdValue: string): HTMLElement {
+  const row = collectionTemplate.content.firstElementChild!.cloneNode(true) as HTMLElement;
+  const link = row.querySelector<HTMLAnchorElement>('.collection-link')!;
+  const actions = row.querySelector<HTMLDivElement>('.collection-actions')!;
+  const rename = actions.querySelector<HTMLButtonElement>('.rename')!;
+  const remove = actions.querySelector<HTMLButtonElement>('.delete')!;
+  const form = row.querySelector<HTMLFormElement>('.rename-form')!;
+  const input = form.querySelector<HTMLInputElement>('input')!;
+  const save = form.querySelector<HTMLButtonElement>('button[type="submit"]')!;
+  const cancel = form.querySelector<HTMLButtonElement>('.cancel')!;
+
+  link.href = `list.html?${new URLSearchParams({ collection: collectionIdValue })}`;
+
+  function setRenaming(open: boolean): void {
+    form.hidden = !open;
+    actions.hidden = open;
+    if (open) {
+      const current = collectionsById.get(collectionIdValue);
+      input.value = current?.name ?? '';
+      input.focus();
+      input.select();
+    } else {
+      rename.focus();
+    }
+  }
+
+  rename.addEventListener('click', () => setRenaming(true));
+  cancel.addEventListener('click', () => setRenaming(false));
+  form.addEventListener('submit', (event) => {
+    event.preventDefault();
+    void run(save, async () => {
+      const updated = await renameCollection(collectionIdValue, input.value);
+      if (!updated) throw new Error(collectionDeletedWhileEditing);
+      setRenaming(false);
+    });
+  });
+  remove.addEventListener('click', () => {
+    const total = comments.filter((comment) => comment.collectionId === collectionIdValue).length;
+    if (!window.confirm(deleteCollectionPrompt(total))) return;
+    void run(remove, async () => {
+      await deleteCollection(collectionIdValue);
+      status.textContent = 'Collection deleted.';
+    });
+  });
+  return row;
+}
+
+function renderAllIndex(): void {
+  const countsByCollection = new Map<string, { total: number; open: number }>();
+  for (const comment of comments) {
+    if (!comment.collectionId) continue;
+    let summary = countsByCollection.get(comment.collectionId);
+    if (!summary) {
+      summary = { total: 0, open: 0 };
+      countsByCollection.set(comment.collectionId, summary);
+    }
+    summary.total++;
+    if (!comment.done) summary.open++;
+  }
+
+  const existingCollectionIds = new Set(collections.map(({ id }) => id));
+  for (const [id, row] of collectionRows) {
+    if (existingCollectionIds.has(id)) continue;
+    if (!row.querySelector<HTMLFormElement>('.rename-form')!.hidden) {
+      status.textContent = collectionDeletedWhileEditing;
+    }
+    collectionRows.delete(id);
+  }
+
+  const colRows = collections.map((collection) => {
+    let row = collectionRows.get(collection.id);
+    if (!row) {
+      row = createCollectionRow(collection.id);
+      collectionRows.set(collection.id, row);
+    }
+    const summary = countsByCollection.get(collection.id) ?? { total: 0, open: 0 };
+    row.querySelector('h3')!.textContent = collection.name;
+    row.querySelector('.collection-count')!.textContent = summary.total > 0
+      ? `${quantity(summary.total, 'comment')} · ${summary.open} not done`
+      : '0 comments';
+    row.querySelector<HTMLButtonElement>('.rename')!.setAttribute('aria-label', `Rename ${collection.name}`);
+    row.querySelector<HTMLButtonElement>('.delete')!.setAttribute('aria-label', `Delete ${collection.name}`);
+    return row;
+  });
+  placeChildren(collectionList, colRows);
+  collectionsSection.hidden = colRows.length === 0;
+
   const sites = new Map<string, { total: number; open: number; lastComment: string }>();
   for (const comment of comments) {
     const key = siteKey(comment.pageUrl);
@@ -243,19 +426,88 @@ function renderSites(): void {
     return row;
   });
   placeChildren(siteList, rows);
-  count.textContent = `${quantity(rows.length, 'site')} · ${quantity(comments.length, 'comment')}`;
-  empty.hidden = rows.length > 0;
+  sitesSection.hidden = rows.length === 0;
+  sitesHeading.hidden = colRows.length === 0 || rows.length === 0;
+
+  count.textContent = colRows.length > 0
+    ? `${quantity(colRows.length, 'collection')} · ${quantity(rows.length, 'site')} · ${quantity(comments.length, 'comment')}`
+    : `${quantity(rows.length, 'site')} · ${quantity(comments.length, 'comment')}`;
+  empty.hidden = rows.length > 0 || colRows.length > 0;
   empty.textContent = 'Sites with pinned comments will appear here.';
   updateControls();
 }
 
+function buildPageSection(group: PageGroup, sectionKey: string, useCollectionTemplate: boolean): HTMLElement {
+  let section = sections.get(sectionKey);
+  if (!section) {
+    const template = useCollectionTemplate ? collectionGroupTemplate : groupTemplate;
+    section = template.content.firstElementChild!.cloneNode(true) as HTMLElement;
+    sections.set(sectionKey, section);
+  }
+  section.querySelector(useCollectionTemplate ? 'h3' : 'h2')!.textContent = group.title;
+  const address = section.querySelector('a')!;
+  address.textContent = group.url;
+  const href = pageLink(group.url);
+  if (href) address.href = href;
+  else address.removeAttribute('href');
+
+  const rows = group.comments.map((comment) => {
+    let card = cards.get(comment.id);
+    if (!card) {
+      card = createCard(comment);
+      cards.set(comment.id, card);
+    }
+    populateCard(card, comment, changedScreenshots.has(comment.id));
+    return card;
+  });
+  placeChildren(section.querySelector<HTMLDivElement>('.comments')!, rows);
+  return section;
+}
+
 function renderComments(): void {
-  shownGroups = groupComments(comments)
-    .map((group) => ({ ...group, comments: group.comments.filter((comment) => !hideDone.checked || !comment.done) }))
-    .filter((group) => group.comments.length > 0);
+  collectionsSection.hidden = true;
+  sitesSection.hidden = true;
+
+  if (mode === 'collection' && !currentCollection) {
+    shownGroups = [];
+    shownSiteGroups = [];
+    for (const card of cards.values()) stopObserving(card.querySelector('.screenshot')!);
+    cards.clear();
+    sections.clear();
+    siteSections.clear();
+    placeChildren(groupList, []);
+    count.textContent = '0 comments';
+    empty.hidden = false;
+    empty.textContent = 'This collection no longer exists.';
+    updateControls();
+    return;
+  }
+
+  if (mode === 'collection') {
+    shownSiteGroups = groupCommentsBySite(comments)
+      .map((siteGroup) => ({
+        ...siteGroup,
+        pages: siteGroup.pages
+          .map((page) => ({ ...page, comments: page.comments.filter((comment) => !hideDone.checked || !comment.done) }))
+          .filter((page) => page.comments.length > 0),
+      }))
+      .filter((siteGroup) => siteGroup.pages.length > 0);
+    shownGroups = shownSiteGroups.flatMap((siteGroup) => siteGroup.pages);
+  } else {
+    shownSiteGroups = [];
+    shownGroups = groupComments(comments)
+      .map((group) => ({ ...group, comments: group.comments.filter((comment) => !hideDone.checked || !comment.done) }))
+      .filter((group) => group.comments.length > 0);
+  }
+
   const shown = shownGroups.flatMap((group) => group.comments);
   const shownIds = new Set(shown.map(({ id }) => id));
-  const shownUrls = new Set(shownGroups.map(({ url }) => url));
+  const shownSectionKeys = new Set(
+    mode === 'collection'
+      ? shownSiteGroups.flatMap((siteGroup) => siteGroup.pages.map((page) => `${siteGroup.site}\0${page.url}`))
+      : shownGroups.map(({ url }) => url),
+  );
+  const shownSites = new Set(shownSiteGroups.map((siteGroup) => siteGroup.site));
   const existingIds = new Set(comments.map(({ id }) => id));
 
   for (const [id, card] of cards) {
@@ -264,54 +516,69 @@ function renderComments(): void {
     stopObserving(card.querySelector('.screenshot')!);
     cards.delete(id);
   }
-  for (const url of sections.keys()) {
-    if (!shownUrls.has(url)) sections.delete(url);
+  for (const key of sections.keys()) {
+    if (!shownSectionKeys.has(key)) sections.delete(key);
+  }
+  for (const key of siteSections.keys()) {
+    if (!shownSites.has(key)) siteSections.delete(key);
   }
 
-  const groups = shownGroups.map((group) => {
-    let section = sections.get(group.url);
-    if (!section) {
-      section = groupTemplate.content.firstElementChild!.cloneNode(true) as HTMLElement;
-      sections.set(group.url, section);
-    }
-    section.querySelector('h2')!.textContent = group.title;
-    const address = section.querySelector('a')!;
-    address.textContent = group.url;
-    const href = pageLink(group.url);
-    if (href) address.href = href;
-    else address.removeAttribute('href');
-
-    const rows = group.comments.map((comment) => {
-      let card = cards.get(comment.id);
-      if (!card) {
-        card = createCard(comment);
-        cards.set(comment.id, card);
+  if (mode === 'collection') {
+    const renderedSites = shownSiteGroups.map((siteGroup) => {
+      let siteSection = siteSections.get(siteGroup.site);
+      if (!siteSection) {
+        siteSection = siteGroupTemplate.content.firstElementChild!.cloneNode(true) as HTMLElement;
+        siteSections.set(siteGroup.site, siteSection);
       }
-      populateCard(card, comment, changedScreenshots.has(comment.id));
-      return card;
+      siteSection.querySelector('.site-group-heading')!.textContent = siteGroup.name;
+      const pages = siteGroup.pages.map((page) =>
+        buildPageSection(page, `${siteGroup.site}\0${page.url}`, true));
+      placeChildren(siteSection.querySelector<HTMLDivElement>('.site-pages')!, pages);
+      return siteSection;
     });
-    placeChildren(section.querySelector<HTMLDivElement>('.comments')!, rows);
-    return section;
-  });
-  placeChildren(groupList, groups);
+    placeChildren(groupList, renderedSites);
+  } else {
+    const groups = shownGroups.map((group) => buildPageSection(group, group.url, false));
+    placeChildren(groupList, groups);
+  }
 
   count.textContent = hideDone.checked
     ? `${shown.length} of ${comments.length} shown`
     : quantity(comments.length, 'comment');
   updateControls();
   empty.hidden = shown.length > 0;
-  empty.textContent = comments.length ? 'All comments are done.' : 'Comments you pin on a page will appear here.';
+  empty.textContent = comments.length
+    ? 'All comments are done.'
+    : mode === 'collection'
+      ? 'Comments you pin while this collection is active will appear here.'
+      : 'Comments you pin on a page will appear here.';
 }
 
 async function refresh(): Promise<void> {
   const version = ++refreshVersion;
   try {
-    const latest = await getList(site);
-    if (version !== refreshVersion) return;
-    comments = latest.comments;
-    canClear = latest.canClear;
-    if (site === undefined) renderSites();
-    else renderComments();
+    if (mode === 'collection') {
+      const latest = await getCollectionList(collectionId!);
+      if (version !== refreshVersion) return;
+      currentCollection = latest.collection;
+      comments = latest.comments;
+      canClear = latest.canClear;
+      updateHeader();
+      renderComments();
+    } else {
+      const [latest, latestCollections] = await Promise.all([
+        getList(site),
+        listCollections(),
+      ]);
+      if (version !== refreshVersion) return;
+      comments = latest.comments;
+      canClear = latest.canClear;
+      collections = latestCollections;
+      collectionsById = new Map(latestCollections.map((collection) => [collection.id, collection]));
+      updateHeader();
+      if (mode === 'all') renderAllIndex();
+      else renderComments();
+    }
     hasLoaded = true;
     changedScreenshots.clear();
   } catch (error) {
@@ -339,7 +606,8 @@ function download(html: string): void {
   const url = URL.createObjectURL(new Blob([html], { type: 'text/html;charset=utf-8' }));
   const link = document.createElement('a');
   link.href = url;
-  const fileSite = name.replace(/[^a-z0-9.-]+/gi, '-').replace(/^-+|-+$/g, '') || 'site';
+  const fallbackSlug = mode === 'collection' ? 'collection' : 'site';
+  const fileSite = pageTitle.replace(/[^a-z0-9.-]+/gi, '-').replace(/^-+|-+$/g, '') || fallbackSlug;
   link.download = `site-comments-${fileSite}-${localDate}.html`;
   link.click();
   setTimeout(() => URL.revokeObjectURL(url), 30_000);
@@ -347,39 +615,72 @@ function download(html: string): void {
 
 hideDone.addEventListener('change', renderComments);
 clear.addEventListener('click', () => {
+  if (!canClear) return;
+  if (mode === 'collection') {
+    if (!currentCollection) return;
+    if (!window.confirm(deleteCollectionPrompt(comments.length))) return;
+    void run(clear, async () => {
+      await deleteCollection(collectionId!);
+      location.assign('list.html');
+    });
+    return;
+  }
   const hiddenDone = hideDone.checked && comments.some(({ done }) => done) ? ', including hidden done comments' : '';
   const total = quantity(comments.length, 'comment');
-  const resetOnly = site !== undefined && comments.length === 0;
-  let prompt = site === undefined
-    ? `Delete ${total} across all sites? This cannot be undone.`
-    : `Delete ${total} for ${name}${hiddenDone}? To keep a copy, choose Save as HTML file first. This cannot be undone.`;
-  if (resetOnly) prompt = `Restart numbering for ${name}?`;
-  if (!canClear || !window.confirm(prompt)) return;
+  const resetOnly = mode === 'site' && comments.length === 0;
+  let prompt: string;
+  if (mode === 'all') {
+    prompt = collections.length > 0
+      ? comments.length > 0
+        ? `Delete ${total} and ${quantity(collections.length, 'collection')} across all sites? This cannot be undone.`
+        : `Delete ${quantity(collections.length, 'collection')}? This cannot be undone.`
+      : `Delete ${total} across all sites? This cannot be undone.`;
+  } else {
+    prompt = resetOnly
+      ? `Restart numbering for ${pageTitle}?`
+      : `Delete ${total} for ${pageTitle}${hiddenDone}? To keep a copy, choose Save as HTML file first. This cannot be undone.`;
+  }
+  if (!window.confirm(prompt)) return;
   void run(clear, async () => {
-    if (site === undefined) {
+    if (mode === 'all') {
       await clearAll();
       status.textContent = 'All comments cleared.';
     } else {
-      await clearSite(site);
-      status.textContent = resetOnly ? `Numbering restarted for ${name}.` : `Comments cleared for ${name}.`;
+      await clearSite(site!);
+      status.textContent = resetOnly ? `Numbering restarted for ${pageTitle}.` : `Comments cleared for ${pageTitle}.`;
     }
   });
 });
 copyMarkdown.addEventListener('click', () => {
+  const groups = shownGroups;
+  const siteGroups = shownSiteGroups;
+  const label = pageTitle;
   void run(copyMarkdown, async () => {
-    await navigator.clipboard.writeText(toMarkdown(shownGroups, name));
+    const markdown = mode === 'collection'
+      ? toCollectionMarkdown(siteGroups, label)
+      : toMarkdown(groups, label);
+    await navigator.clipboard.writeText(markdown);
     status.textContent = 'Markdown copied.';
   });
 });
 copyRich.addEventListener('click', () => {
   const groups = shownGroups;
+  const siteGroups = shownSiteGroups;
+  const label = pageTitle;
   void run(copyRich, async () => {
     // Start the write in the click handler before reading and converting screenshots.
     const screenshots = prepareClipboardScreenshots(groups, getScreenshot);
     void screenshots.catch(() => undefined);
-    const html = screenshots.then(({ images }) => new Blob([toClipboardHtml(groups, images, name)], { type: 'text/html' }));
+    const html = screenshots.then(({ images }) => new Blob([
+      mode === 'collection'
+        ? toCollectionClipboardHtml(siteGroups, images, label)
+        : toClipboardHtml(groups, images, label),
+    ], { type: 'text/html' }));
     void html.catch(() => undefined);
-    const markdown = new Blob([toMarkdown(groups, name)], { type: 'text/plain' });
+    const markdownText = mode === 'collection'
+      ? toCollectionMarkdown(siteGroups, label)
+      : toMarkdown(groups, label);
+    const markdown = new Blob([markdownText], { type: 'text/plain' });
     await navigator.clipboard.write([new ClipboardItem({ 'text/html': html, 'text/plain': markdown })]);
     const { images, missing } = await screenshots;
     status.textContent = exportStatus(images.size > 0 ? 'Copied with screenshots.' : 'Comments copied.', missing);
@@ -387,9 +688,14 @@ copyRich.addEventListener('click', () => {
 });
 saveHtml.addEventListener('click', () => {
   const groups = shownGroups;
+  const siteGroups = shownSiteGroups;
+  const label = pageTitle;
   void run(saveHtml, async () => {
     const { images, missing } = await loadScreenshots(groups);
-    download(toHtmlFile(groups, images, name));
+    const html = mode === 'collection'
+      ? toCollectionHtmlFile(siteGroups, images, label)
+      : toHtmlFile(groups, images, label);
+    download(html);
     status.textContent = exportStatus('HTML file prepared.', missing);
   });
 });

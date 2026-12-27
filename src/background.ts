@@ -12,7 +12,7 @@ import type {
   MeasureCaptureMessage,
   MeasureCaptureResponse,
 } from './screenshot';
-import { registerStore, setScreenshot, siteKey } from './store';
+import { getActiveCollectionId, registerStore, setScreenshot, siteKey } from './store';
 import { isRestrictedInjectionError, isRestrictedPage } from './toolbar';
 
 registerStore();
@@ -40,9 +40,10 @@ export async function toggleCommentMode(tabId: number, documentId?: string): Pro
   });
 }
 
-function openList(pageUrl?: string): Promise<chrome.tabs.Tab> {
+function openList(options?: { site?: string; collection?: string }): Promise<chrome.tabs.Tab> {
   const url = new URL(chrome.runtime.getURL('list.html'));
-  if (pageUrl) url.searchParams.set('site', siteKey(pageUrl));
+  if (options?.collection) url.searchParams.set('collection', options.collection);
+  else if (options?.site) url.searchParams.set('site', options.site);
   return chrome.tabs.create({ url: url.href });
 }
 
@@ -69,7 +70,7 @@ export async function activateToolbar({ id, url, status }: Pick<chrome.tabs.Tab,
     else console.warn('Site Comments could not run on this tab.', error);
     return;
   }
-  await openList(url);
+  await openList(url ? { site: siteKey(url) } : undefined);
 }
 
 async function measureCaptureInTab(
@@ -140,7 +141,11 @@ chrome.action.onClicked.addListener((tab) => {
 
 chrome.runtime.onMessage.addListener((message, sender, sendResponse: (opened: boolean) => void) => {
   if (sender.id !== chrome.runtime.id || message?.type !== 'site-comments:open-list') return;
-  void openList(sender.url).then(
+  void getActiveCollectionId().then((collection) =>
+    collection
+      ? openList({ collection })
+      : openList(sender.url ? { site: siteKey(sender.url) } : undefined),
+  ).then(
     () => sendResponse(true),
     () => sendResponse(false),
   );

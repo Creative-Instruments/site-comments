@@ -25,10 +25,38 @@
         </div>
         <p id="status" role="status"></p>
       </header>
-      <ul id="sites" hidden></ul>
+      <section id="collections-section" class="index-section" hidden>
+        <h2>Collections</h2>
+        <ul id="collections"></ul>
+      </section>
+      <section id="sites-section" class="index-section" hidden>
+        <h2 id="sites-heading" hidden>Sites</h2>
+        <ul id="sites"></ul>
+      </section>
       <div id="groups"></div>
       <p id="empty" class="empty" hidden></p>
     </main>
+    <template id="collection-row">
+      <li class="collection-row">
+        <div class="collection-main">
+          <a class="collection-link">
+            <h3></h3>
+            <p class="collection-count"></p>
+          </a>
+          <div class="collection-actions">
+            <button class="rename" type="button">Rename</button>
+            <button class="delete destructive" type="button">Delete</button>
+          </div>
+        </div>
+        <form class="rename-form" hidden>
+          <label>Collection name<input type="text" required></label>
+          <div class="collection-actions">
+            <button class="primary" type="submit">Save</button>
+            <button class="cancel" type="button">Cancel</button>
+          </div>
+        </form>
+      </li>
+    </template>
     <template id="site-row">
       <li>
         <a class="site-row">
@@ -38,6 +66,12 @@
         </a>
       </li>
     </template>
+    <template id="site-group">
+      <section class="site-group">
+        <h2 class="site-group-heading"></h2>
+        <div class="site-pages"></div>
+      </section>
+    </template>
     <template id="page-group">
       <section class="page-group">
         <h2></h2>
@@ -45,10 +79,17 @@
         <div class="comments"></div>
       </section>
     </template>
+    <template id="collection-page-group">
+      <section class="page-group">
+        <h3></h3>
+        <a class="address" target="_blank" rel="noopener noreferrer"></a>
+        <div class="comments"></div>
+      </section>
+    </template>
     <template id="comment">
       <article class="comment">
         <header class="comment-header">
-          <h3></h3>
+          <h3 class="comment-number"></h3>
           <time></time>
           <label><input type="checkbox"> Done</label>
         </header>

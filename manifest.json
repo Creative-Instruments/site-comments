@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "minimum_chrome_version": "130",
   "name": "Site Comments",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Pin numbered comments on websites, save screenshots, and copy your feedback into one list.",
   "permissions": ["activeTab", "scripting", "storage", "unlimitedStorage"],
   "icons": {

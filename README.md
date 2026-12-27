@@ -11,7 +11,7 @@ It’s for designers, agencies, developers, and anyone reviewing a live website 
 - Click a spot on a page to add a numbered comment. Saving captures the visible area around the pin.
 - Reopen a pin to edit the note, see its screenshot, or retake it.
 - Use the page while keeping your pins visible. Return to commenting when you’re ready to add another note.
-- Review comments grouped by page in each site’s list. Mark items done, hide completed comments, and switch sites with **All sites**.
+- Review comments grouped by page in each site’s list, or gather comments across different sites into a named collection. Mark items done, hide completed comments, and switch views from **All sites**.
 - Copy the visible comments with screenshots, copy them as Markdown, or save them as a standalone HTML file.
 
 ## Install
@@ -46,6 +46,15 @@ Follow the same Chrome installation steps and select the generated `dist/` folde
 ![Writing a comment beside a numbered pin on a fictional trail guide](docs/images/pin-a-comment.png)
 
 ![Reopening a saved pin and seeing its screenshot and the Retake screenshot button](docs/images/saved-screenshot.png)
+
+## Collections
+
+Use collections when you want one numbered list of notes and screenshots gathered across different websites, such as design inspiration or cross-site comparisons.
+
+1. In the comment-mode toolbar, open the **Collection** menu (set to **No collection** by default) and choose **New collection…** or pick an existing one. The active collection applies across all tabs until you switch back to **No collection**.
+2. Every pin you save while a collection is active is numbered sequentially (`1, 2, 3…`) for that collection across sites. It still appears on its page and in that site’s list with a collection label.
+3. Click **Open list** while a collection is active to open that collection’s list, grouped by site and page, with all the same copy, HTML export, done, edit, and delete controls.
+4. Open **All sites** to view, rename, or delete collections. Deleting a collection asks for confirmation and removes the collection along with its comments and screenshots.
 
 ## Copy or save comments
 

@@ -16,9 +16,9 @@
 * { box-sizing: border-box; }
 [hidden] { display: none !important; }
 
-button, textarea { font: inherit; border-radius: 0; }
+button, input, select, textarea { font: inherit; border-radius: 0; }
 
-button:focus-visible, textarea:focus-visible {
+button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-visible {
   outline: 2px solid var(--ink);
   outline-offset: 3px;
   box-shadow: 0 0 0 7px var(--lime);
@@ -65,6 +65,36 @@ button:focus-visible, textarea:focus-visible {
 .bar button { border-color: var(--paper); }
 .bar button:focus-visible { outline-color: var(--lime); box-shadow: none; }
 .bar button[aria-pressed="true"] { text-decoration: underline; text-underline-offset: .18em; }
+.bar select, .bar input {
+  border: 1px solid var(--paper);
+  padding: 5px 8px;
+  background: var(--white);
+  color: var(--ink);
+}
+.bar select {
+  max-width: 12rem;
+  cursor: pointer;
+}
+.bar select:disabled, .bar input:disabled {
+  cursor: default;
+  border-style: dashed;
+  background: var(--paper);
+  color: var(--plum);
+}
+.bar select:focus-visible, .bar input:focus-visible {
+  outline-color: var(--lime);
+  box-shadow: none;
+}
+.bar-new-collection {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.bar-new-collection input {
+  width: 10rem;
+  max-width: 100%;
+}
 
 button {
   cursor: pointer;
@@ -184,10 +214,30 @@ button:disabled {
   padding: 3px 8px;
 }
 
+.editor-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  flex-wrap: wrap;
+  margin-bottom: 6px;
+}
+
 .editor label {
   display: block;
   font-weight: 700;
-  margin-bottom: 6px;
+}
+
+.editor .collection-tag {
+  font-size: 12px;
+  color: var(--violet);
+  background: var(--white);
+  border: 1px solid var(--plum);
+  padding: 1px 6px;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .editor textarea {

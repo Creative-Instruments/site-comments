@@ -10,8 +10,19 @@ import type {
   MeasureCaptureMessage,
   MeasureCaptureResponse,
 } from '../screenshot';
-import { add, deleteComment, getPage, getScreenshot, normalizePageUrl, subscribe, update } from '../store';
-import type { Anchor, Comment, NewComment } from '../store';
+import {
+  add,
+  createCollection,
+  deleteComment,
+  getCollectionsState,
+  getPage,
+  getScreenshot,
+  normalizePageUrl,
+  setActiveCollection,
+  subscribe,
+  update,
+} from '../store';
+import type { Anchor, Collection, Comment, NewComment } from '../store';
 import { createAnchor, findAnchorElement, resolveAnchor } from './anchor';
 import { CommentEditor } from './editor';
 import styles from './styles.css';
@@ -19,6 +30,7 @@ import styles from './styles.css';
 declare const __SITE_COMMENTS_TEST__: boolean;
 
 const ALT_CLICK_EVENTS = new Set(['pointerdown', 'pointerup', 'mousedown', 'mouseup', 'click']);
+const NEW_COLLECTION_VALUE = '__new__';
 
 interface Pin {
   comment: Comment;
@@ -48,6 +60,11 @@ class CommentMode {
   private readonly abort = new AbortController();
   private readonly status = document.createElement('span');
   private readonly usePage = button('Use the page');
+  private readonly collectionSelect = document.createElement('select');
+  private readonly newCollectionForm = document.createElement('form');
+  private readonly newCollectionInput = document.createElement('input');
+  private readonly newCollectionCreate = button('Create');
+  private readonly newCollectionCancel = button('Cancel');
   private readonly pins = new Map<string, Pin>();
   private readonly draftPin = button('');
   private readonly editor = new CommentEditor({
@@ -80,6 +97,9 @@ class CommentMode {
   private readonly unsubscribe: () => void;
   private pageUrl = normalizePageUrl(location.href);
   private nextNumber = 1;
+  private collections: Collection[] = [];
+  private activeCollectionId?: string;
+  private collectionBusy = false;
   private refreshVersion = 0;
   private thumbnailLoadVersion = 0;
   private retakeVersion = 0;
@@ -127,6 +147,29 @@ class CommentMode {
       if (this.usingPage) this.removeCursor();
       else document.adoptedStyleSheets = [...document.adoptedStyleSheets, this.cursor];
     });
+    this.collectionSelect.className = 'collection-select';
+    this.collectionSelect.setAttribute('aria-label', 'Collection');
+    this.collectionSelect.addEventListener('change', () => void this.onCollectionChange());
+
+    this.newCollectionForm.className = 'bar-new-collection';
+    this.newCollectionForm.hidden = true;
+    this.newCollectionInput.type = 'text';
+    this.newCollectionInput.setAttribute('aria-label', 'New collection name');
+    this.newCollectionInput.placeholder = 'Collection name';
+    this.newCollectionInput.required = true;
+    this.newCollectionInput.addEventListener('input', () => {
+      if (this.status.textContent) this.status.textContent = '';
+    });
+    this.newCollectionCreate.type = 'submit';
+    this.newCollectionCreate.className = 'primary';
+    this.newCollectionCancel.addEventListener('click', () => this.closeNewCollection(true));
+    this.newCollectionForm.addEventListener('submit', (event) => {
+      event.preventDefault();
+      void this.submitNewCollection();
+    });
+    this.newCollectionForm.append(this.newCollectionInput, this.newCollectionCreate, this.newCollectionCancel);
+    this.renderCollectionOptions();
+
     const done = button('Done');
     done.className = 'primary';
     done.addEventListener('click', onDone);
@@ -137,7 +180,7 @@ class CommentMode {
     const actions = document.createElement('div');
     actions.className = 'bar-actions';
     actions.append(this.usePage, open, done);
-    bar.append(title, mode, actions, this.status);
+    bar.append(title, mode, this.collectionSelect, this.newCollectionForm, actions, this.status);
 
     this.draftPin.className = 'pin draft';
     this.draftPin.hidden = true;
@@ -270,7 +313,7 @@ class CommentMode {
         anchor: createAnchor(event.target, { x: event.clientX, y: event.clientY }),
       },
     };
-    this.editor.open(this.nextNumber, '', false);
+    this.editor.open(this.nextNumber, '', false, this.collectionName(this.activeCollectionId));
     setPinNumber(this.draftPin, this.nextNumber);
     this.layout();
     this.editor.text.focus({ preventScroll: true });
@@ -307,11 +350,19 @@ class CommentMode {
     const inOverlay = target === this.host || (target instanceof Node && this.shadow.contains(target));
     if (this.usingPage && !inOverlay) return;
 
-    if (event.type === 'keydown' && event.key === 'Escape' && this.selection) {
-      event.preventDefault();
-      event.stopImmediatePropagation();
-      this.closeEditor(true);
-      return;
+    if (event.type === 'keydown' && event.key === 'Escape') {
+      if (!this.newCollectionForm.hidden) {
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        this.closeNewCollection(true);
+        return;
+      }
+      if (this.selection) {
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        this.closeEditor(true);
+        return;
+      }
     }
 
     if (inOverlay) event.stopImmediatePropagation();
@@ -329,15 +380,134 @@ class CommentMode {
     this.scheduleLayout();
   };
 
+  private collectionName(id?: string): string | undefined {
+    if (!id) return undefined;
+    return this.collections.find((collection) => collection.id === id)?.name;
+  }
+
+  private renderCollectionOptions(): void {
+    const options: HTMLOptionElement[] = [];
+    const none = document.createElement('option');
+    none.value = '';
+    none.textContent = 'No collection';
+    options.push(none);
+    for (const collection of this.collections) {
+      const option = document.createElement('option');
+      option.value = collection.id;
+      option.textContent = collection.name;
+      options.push(option);
+    }
+    const create = document.createElement('option');
+    create.value = NEW_COLLECTION_VALUE;
+    create.textContent = 'New collection…';
+    options.push(create);
+    this.collectionSelect.replaceChildren(...options);
+    this.collectionSelect.value = this.activeCollectionId ?? '';
+  }
+
+  private setCollectionControlsDisabled(disabled: boolean): void {
+    const locked = disabled || this.capturing || this.collectionBusy;
+    this.collectionSelect.disabled = locked;
+    this.newCollectionInput.disabled = locked;
+    this.newCollectionCreate.disabled = locked;
+    this.newCollectionCancel.disabled = locked;
+  }
+
+  private openNewCollection(): void {
+    this.status.textContent = '';
+    this.collectionSelect.hidden = true;
+    this.newCollectionForm.hidden = false;
+    this.newCollectionInput.value = '';
+    this.newCollectionInput.focus({ preventScroll: true });
+  }
+
+  private closeNewCollection(restoreFocus = false): void {
+    this.newCollectionForm.hidden = true;
+    this.collectionSelect.hidden = false;
+    this.collectionSelect.value = this.activeCollectionId ?? '';
+    this.status.textContent = '';
+    if (restoreFocus) this.collectionSelect.focus({ preventScroll: true });
+  }
+
+  private async onCollectionChange(): Promise<void> {
+    if (this.collectionBusy || this.capturing) return;
+    const selected = this.collectionSelect.value;
+    if (selected === NEW_COLLECTION_VALUE) {
+      this.openNewCollection();
+      return;
+    }
+    this.collectionBusy = true;
+    this.setCollectionControlsDisabled(true);
+    this.status.textContent = '';
+    try {
+      await setActiveCollection(selected || null);
+      if (this.abort.signal.aborted) return;
+      this.activeCollectionId = selected || undefined;
+      void this.refresh();
+    } catch (error) {
+      if (!this.abort.signal.aborted && this.checkContext(error)) {
+        this.status.textContent = error instanceof Error ? error.message : 'Could not change the collection.';
+        void this.refresh();
+      }
+    } finally {
+      this.collectionBusy = false;
+      this.setCollectionControlsDisabled(false);
+    }
+  }
+
+  private async submitNewCollection(): Promise<void> {
+    if (this.collectionBusy || this.capturing) return;
+    const name = this.newCollectionInput.value.trim();
+    if (!name) {
+      this.status.textContent = 'Enter a collection name.';
+      this.newCollectionInput.focus({ preventScroll: true });
+      return;
+    }
+    this.collectionBusy = true;
+    this.setCollectionControlsDisabled(true);
+    this.status.textContent = '';
+    try {
+      const created = await createCollection(name, { activate: true });
+      if (this.abort.signal.aborted) return;
+      this.activeCollectionId = created.id;
+      if (!this.collections.some((collection) => collection.id === created.id)) {
+        this.collections = [created, ...this.collections];
+      }
+      this.renderCollectionOptions();
+      this.closeNewCollection(true);
+      void this.refresh();
+    } catch (error) {
+      if (!this.abort.signal.aborted && this.checkContext(error)) {
+        this.status.textContent = error instanceof Error ? error.message : 'Could not create the collection.';
+        this.newCollectionInput.focus({ preventScroll: true });
+      }
+    } finally {
+      this.collectionBusy = false;
+      this.setCollectionControlsDisabled(false);
+    }
+  }
+
   private async refresh(): Promise<void> {
     const version = ++this.refreshVersion;
     try {
-      const { comments, nextNumber } = await getPage(this.pageUrl);
+      const [{ comments, nextNumber }, { collections, activeCollectionId }] = await Promise.all([
+        getPage(this.pageUrl),
+        getCollectionsState(),
+      ]);
       if (this.abort.signal.aborted || version !== this.refreshVersion) return;
+      this.collections = collections;
+      this.activeCollectionId = activeCollectionId;
+      this.renderCollectionOptions();
       this.nextNumber = nextNumber;
       if (this.selection && 'draft' in this.selection && !this.busy) {
         setPinNumber(this.draftPin, nextNumber);
         this.editor.setNumber(nextNumber);
+        this.editor.setCollection(this.collectionName(activeCollectionId));
+      } else if (this.selection && 'pin' in this.selection) {
+        const selectedPinId = this.selection.pin.comment.id;
+        const latestComment = comments.find((comment) => comment.id === selectedPinId);
+        const collectionId = latestComment?.collectionId ?? this.selection.pin.comment.collectionId;
+        this.editor.setCollection(this.collectionName(collectionId));
       }
       this.renderPins(comments);
     } catch (error) {
@@ -386,7 +556,12 @@ class CommentMode {
     }
     const selected: Selection = { pin };
     this.selection = selected;
-    this.editor.open(pin.comment.number, pin.comment.text, true);
+    this.editor.open(
+      pin.comment.number,
+      pin.comment.text,
+      true,
+      this.collectionName(pin.comment.collectionId),
+    );
     if (pin.comment.hasScreenshot) {
       this.editor.setScreenshotLoading();
       void this.loadThumbnail(pin.comment.id, selected);
@@ -544,6 +719,7 @@ class CommentMode {
   private setCapturing(capturing: boolean): void {
     this.capturing = capturing;
     this.usePage.disabled = capturing;
+    this.setCollectionControlsDisabled(capturing);
     this.editor.setCapturing(capturing);
   }
 
@@ -573,7 +749,7 @@ class CommentMode {
         this.draftPin.hidden = true;
         const savedSelection: Selection = { pin };
         this.selection = savedSelection;
-        this.editor.setSaved(saved.number);
+        this.editor.setSaved(saved.number, this.collectionName(saved.collectionId));
         this.layout();
 
         const capture = await this.captureForPin(pin);

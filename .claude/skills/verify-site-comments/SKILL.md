@@ -100,7 +100,7 @@ All driving goes through `.claude/skills/verify-site-comments/scripts/verify-sit
 ### Stable handles in Site Comments
 
 - **Fixture pages:** `/review.html` (`#heading`, `#second`, `#show-tab`, `#hide-tab`, `#part`, `#inside`), `/another.html` (`#heading`), and `/screenshot.html` (`#color-block`, `#small-button`, `#scrolled-block`).
-- **Comment-mode toolbar:** The `Site Comments` toolbar contains **Use the page**, **Open list**, and **Done**. While using the page, the bar shows **Using the page** and the toggle reads **Back to commenting**. Use `aria` to check the mode label and `--role button --name "<label>" --exact` to click a control.
+- **Comment-mode toolbar:** The `Site Comments` toolbar contains the **Collection** menu (`role="combobox"`, name `"Collection"`, defaulting to `"No collection"`), **Use the page**, **Open list**, and **Done**. Selecting `"New collection…"` reveals the `"New collection name"` textbox with **Create** and **Cancel**. While using the page, the bar shows **Using the page** and the toggle reads **Back to commenting**. Use `aria` to check the mode label and `--role button --name "<label>" --exact` to click a control.
 - **Saved pins:** `--role button --name "Comment 1" --exact` (incrementing `1, 2, 3...`).
   - **Always pass `--exact` for `Comment N`, `Save`, `Cancel`, `Delete`, `Done`, and `Open list`.** Without `--exact`, Playwright matches substrings, so `"Comment 1"` also matches `"Comment 10"`, `"Comment 11"`, etc.
 - **Comment editor textbox:** `--role textbox --name "Comment 1" --exact` (its `<label>` reads `Comment <N>`).
@@ -174,14 +174,17 @@ Every verification run must obey all of these standards:
 ### Saved JSON schemas (exact field paths)
 
 - **`storage` (`<name>.json`):**
+  - `activeCollectionId`: active collection ID string or `null`
+  - `collections`: array of `{ id, name, createdAt }` ordered newest first
+  - `collectionCounters`: array ordered by collection ID, with `collectionCounters[i].collectionId` and `collectionCounters[i].nextNumber`
   - `siteCounters`: array ordered by site key, with `siteCounters[i].site` and `siteCounters[i].nextNumber` for each persisted counter
   - `commentCount`: integer
-  - `comments[i].id`, `comments[i].number`, `comments[i].text`, `comments[i].pageUrl`, `comments[i].pageTitle`, `comments[i].hasScreenshot`, `comments[i].done`, `comments[i].anchor.selector`, `comments[i].anchor.pageX`, `comments[i].anchor.pageY`
+  - `comments[i].id`, `comments[i].number`, `comments[i].text`, `comments[i].pageUrl`, `comments[i].pageTitle`, `comments[i].collectionId`, `comments[i].hasScreenshot`, `comments[i].done`, `comments[i].anchor.selector`, `comments[i].anchor.pageX`, `comments[i].anchor.pageY`
   - `screenshotKeys`: string array of `site-comments:shot:<id>` keys
   - `rawKeyCount`: integer
 - **`inspect` (`<name>.json`):**
   - `pageId`, `url`, `title`, `viewport.width`, `viewport.height`, `scroll.x`, `scroll.y`
-  - `overlayPresent`, `toolbarVisible`, `toolbarStatus` (toolbar error/status message)
+  - `overlayPresent`, `toolbarVisible`, `toolbarStatus` (toolbar error/status message), `activeCollection` (selected toolbar collection label)
   - `editorVisible`, `editorLabel`, `editorValue`, `editorError`, `deleteButtonVisible`, `draftPinVisible`
   - `pinCount`, `pins[i].number`, `pins[i].label`, `pins[i].text`, `pins[i].visible`, `pins[i].box.centerX`, `pins[i].box.centerY`
   - `consoleErrorCount`, `consoleErrors[i].kind`, `consoleErrors[i].text`
@@ -221,6 +224,7 @@ Executable script: `.claude/skills/verify-site-comments/scripts/verify-site-comm
 | `click-target --run-id <id> --selector <css> [--x <n> --y <n>] [--alt] [--page <id>]` | Click a page element, optionally while holding Option (Alt) |
 | `click --run-id <id> --role <role> --name <name> [--exact] [--wait-new-tab] [--confirm accept\|dismiss] [--page <id>]` | Click a UI control by ARIA role and accessible name |
 | `click-concurrent --run-id <id> --pages <id1,id2> --role button --name Save --exact` | Click the same button simultaneously across two tabs |
+| `select --run-id <id> --role combobox --name <name> [--exact] (--label <text> \| --value <val>) [--page <id>]` | Select an option from a combobox/select control by visible label or value |
 | `fill --run-id <id> --role textbox --name <name> --value <text> [--exact] [--mode fill\|type] [--page <id>]` | Fill or sequentially type into a textbox |
 | `press --run-id <id> --key <key> [--page <id>]` | Press a keyboard key (e.g., `Escape`, `/`) |
 | `reload --run-id <id> [--page <id>]` | Reload the current tab |
@@ -253,3 +257,4 @@ See [features/README.md](features/README.md) for the index and per-feature verif
 - [Pins coming back and following the page](features/pin-persistence-and-tracking.md)
 - [Screenshots](features/screenshots.md)
 - [List and export page](features/list-and-export.md)
+- [Collections](features/collections.md)

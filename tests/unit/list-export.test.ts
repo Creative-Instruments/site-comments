@@ -1,5 +1,16 @@
 import { describe, expect, it } from 'vitest';
-import { groupComments, toClipboardHtml, toHtml, toHtmlFile, toMarkdown } from '../../src/list/export';
+import {
+  groupComments,
+  groupCommentsBySite,
+  toClipboardHtml,
+  toCollectionClipboardHtml,
+  toCollectionHtml,
+  toCollectionHtmlFile,
+  toCollectionMarkdown,
+  toHtml,
+  toHtmlFile,
+  toMarkdown,
+} from '../../src/list/export';
 import type { Comment } from '../../src/store';
 
 function comment(number: number, overrides: Partial<Comment> = {}): Comment {
@@ -96,5 +107,69 @@ describe('comment list exports', () => {
     expect(copied.match(/<img /g)).toHaveLength(2);
     // Standalone HTML file export continues to embed WebP directly.
     expect(toHtmlFile(groups, new Map([['1', png], ['2', jpeg], ['3', webp]]), 'example.test')).toContain(`src="${webp}"`);
+  });
+
+  it('groups collection comments by site and page and includes site names and page links in all exports', () => {
+    const png = 'data:image/png;base64,AAAA';
+    const webp = 'data:image/webp;base64,CCCC';
+    const siteGroups = groupCommentsBySite([
+      comment(3, { pageUrl: 'https://alpha.test/about', pageTitle: 'About Alpha', text: 'Check team grid' }),
+      comment(2, { pageUrl: 'https://beta.test/pricing', pageTitle: 'Beta Pricing', text: 'Tier cards', done: true, hasScreenshot: true }),
+      comment(1, { pageUrl: 'https://alpha.test/home', pageTitle: 'Alpha Home', text: 'Hero layout', hasScreenshot: true }),
+    ]);
+
+    expect(siteGroups.map(({ site, pages }) => [site, pages.map(({ url, comments }) => [url, comments.map(({ number }) => number)])])).toEqual([
+      ['alpha.test', [
+        ['https://alpha.test/home', [1]],
+        ['https://alpha.test/about', [3]],
+      ]],
+      ['beta.test', [
+        ['https://beta.test/pricing', [2]],
+      ]],
+    ]);
+
+    expect(toCollectionMarkdown(siteGroups, 'Design & Inspo')).toBe([
+      '# Site Comments: Design \\& Inspo',
+      '',
+      '## alpha\\.test',
+      '',
+      '### [Alpha Home](<https://alpha.test/home>)',
+      '',
+      '- **#1** Hero layout',
+      '',
+      '### [About Alpha](<https://alpha.test/about>)',
+      '',
+      '- **#3** Check team grid',
+      '',
+      '## beta\\.test',
+      '',
+      '### [Beta Pricing](<https://beta.test/pricing>)',
+      '',
+      '- **#2** (Done) Tier cards',
+    ].join('\n'));
+
+    const html = toCollectionHtml(siteGroups, new Map([['1', png], ['2', webp]]), 'Design & Inspo');
+    expect(html).toContain('<h1>Site Comments: Design &amp; Inspo</h1>');
+    expect(html).toContain('<h2>alpha.test</h2>');
+    expect(html).toContain('<h3>Alpha Home</h3>');
+    expect(html).toContain('href="https://alpha.test/home"');
+    expect(html).toContain('<h2>beta.test</h2>');
+    expect(html).toContain('<h3>Beta Pricing</h3>');
+    expect(html).toContain('href="https://beta.test/pricing"');
+    expect(html).toContain(`src="${png}"`);
+    expect(html).toContain(`src="${webp}"`);
+
+    const clipboard = toCollectionClipboardHtml(
+      siteGroups,
+      new Map([['1', { dataUrl: png, width: 320, height: 180 }], ['2', { dataUrl: webp }]]),
+      'Design & Inspo',
+    );
+    expect(clipboard).toContain(`src="${png}" alt="Screenshot for comment 1" width="320" height="180"`);
+    expect(clipboard).not.toContain('data:image/webp');
+
+    const file = toCollectionHtmlFile(siteGroups, new Map([['1', png]]), 'Design & Inspo');
+    expect(file).toContain('<title>Site Comments: Design &amp; Inspo</title>');
+    expect(file).toContain('<h2>alpha.test</h2>');
+    expect(file).toContain('<h2>beta.test</h2>');
   });
 });

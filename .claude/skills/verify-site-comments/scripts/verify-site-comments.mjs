@@ -637,6 +637,9 @@ async function cmdDaemon(flags) {
     const toolbarStatus = toolbarVisible
       ? await page.locator('[data-site-comments] .bar .status').textContent().catch(() => '') ?? ''
       : '';
+    const activeCollection = toolbarVisible
+      ? await page.locator('[data-site-comments] .bar select.collection-select option:checked').textContent().catch(() => '') ?? ''
+      : '';
 
     const editorPanel = page.locator('[data-site-comments] form.editor');
     const editorVisible = await editorPanel.isVisible().catch(() => false);
@@ -692,6 +695,7 @@ async function cmdDaemon(flags) {
       overlayPresent: (await page.locator('[data-site-comments]').count()) > 0,
       toolbarVisible,
       toolbarStatus,
+      activeCollection,
       editorVisible,
       editorLabel,
       editorValue,
@@ -896,6 +900,22 @@ async function cmdDaemon(flags) {
           results[pageId] = await inspectPage(pageId, page);
         }
         out = { results };
+      } else if (method === 'POST' && path === '/select') {
+        const { pageId, page } = resolvePage(body.page);
+        await page.bringToFront();
+        const role = String(body.role ?? 'combobox');
+        const name = body.name ? String(body.name) : undefined;
+        const exact = Boolean(body.exact);
+        const locator = name ? page.getByRole(role, { name, exact }) : page.getByRole(role);
+        if (body.label !== undefined) {
+          await locator.selectOption({ label: String(body.label) });
+        } else if (body.value !== undefined) {
+          await locator.selectOption(String(body.value));
+        } else {
+          throw new Error('--label or --value is required.');
+        }
+        await page.waitForTimeout(150);
+        out = await inspectPage(pageId, page);
       } else if (method === 'POST' && path === '/fill') {
         const { pageId, page } = resolvePage(body.page);
         await page.bringToFront();
@@ -952,6 +972,9 @@ async function cmdDaemon(flags) {
         const commentPrefix = 'site-comments:comment:';
         const shotPrefix = 'site-comments:shot:';
         const counterPrefix = 'site-comments:site-next:';
+        const collectionPrefix = 'site-comments:collection:';
+        const collectionCounterPrefix = 'site-comments:collection-next:';
+        const activeCollectionKey = 'site-comments:active-collection';
         const keys = Object.keys(raw);
         const shotKeySet = new Set(keys.filter((k) => k.startsWith(shotPrefix)));
         const comments = keys
@@ -960,8 +983,18 @@ async function cmdDaemon(flags) {
             const item = raw[k];
             return { ...item, hasScreenshot: shotKeySet.has(shotPrefix + item.id) };
           })
-          .sort((a, b) => a.number - b.number);
+          .sort((a, b) => a.number - b.number || String(a.createdAt ?? '').localeCompare(String(b.createdAt ?? '')));
+        const collections = keys
+          .filter((k) => k.startsWith(collectionPrefix))
+          .map((k) => raw[k])
+          .sort((a, b) => String(b.createdAt ?? '').localeCompare(String(a.createdAt ?? '')) || String(a.name ?? '').localeCompare(String(b.name ?? '')));
         out = {
+          activeCollectionId: typeof raw[activeCollectionKey] === 'string' ? raw[activeCollectionKey] : null,
+          collections,
+          collectionCounters: keys.filter((key) => key.startsWith(collectionCounterPrefix)).sort().map((key) => ({
+            collectionId: key.slice(collectionCounterPrefix.length),
+            nextNumber: raw[key],
+          })),
           siteCounters: keys.filter((key) => key.startsWith(counterPrefix)).sort().map((key) => ({
             site: key.slice(counterPrefix.length),
             nextNumber: raw[key],
@@ -1468,6 +1501,18 @@ async function main() {
       process.stdout.write(JSON.stringify(data, null, 2) + '\n');
       return;
     }
+    case 'select': {
+      const { data } = await callDaemon(flags, '/select', {
+        page: flags.page,
+        role: flags.role ?? 'combobox',
+        name: flags.name,
+        exact: Boolean(flags.exact),
+        label: flags.label,
+        value: flags.value,
+      });
+      process.stdout.write(JSON.stringify(data, null, 2) + '\n');
+      return;
+    }
     case 'fill': {
       const { data } = await callDaemon(flags, '/fill', {
         page: flags.page,
@@ -1593,6 +1638,7 @@ async function main() {
           '  click-target --run-id <id> --selector <css> [--x <n> --y <n>] [--alt] [--page <id>]',
           '  click --run-id <id> --role <role> --name <name> [--exact] [--wait-new-tab] [--page <id>]',
           '  click-concurrent --run-id <id> --pages <id1,id2> --role button --name Save --exact',
+          '  select --run-id <id> --role combobox --name <name> [--exact] (--label <text> | --value <val>) [--page <id>]',
           '  fill --run-id <id> --role textbox --name <name> --value <text> [--exact] [--mode fill|type] [--page <id>]',
           '  press --run-id <id> --key <key> [--page <id>]',
           '  reload --run-id <id> [--page <id>]',

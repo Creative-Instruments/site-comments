@@ -1,5 +1,31 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { add, clearAll, clearSite, deleteComment, get, getList, getPage, listAll, listByPage, getScreenshot, removeScreenshot, setScreenshot, siteKey, siteName, subscribe, update } from '../../src/store';
+import {
+  add,
+  clearAll,
+  clearSite,
+  createCollection,
+  deleteCollection,
+  deleteComment,
+  get,
+  getActiveCollectionId,
+  getCollection,
+  getCollectionList,
+  getCollectionsState,
+  getList,
+  getPage,
+  getScreenshot,
+  listAll,
+  listByPage,
+  listCollections,
+  removeScreenshot,
+  renameCollection,
+  setActiveCollection,
+  setScreenshot,
+  siteKey,
+  siteName,
+  subscribe,
+  update,
+} from '../../src/store';
 import type { NewComment } from '../../src/store';
 
 const pageUrl = 'https://example.test/review?version=2';
@@ -283,5 +309,189 @@ describe('comment store', () => {
     await add(input);
     await startWorker();
     expect((await add(input)).number).toBe(2);
+  });
+});
+
+describe('collections', () => {
+  it('creates, lists, renames, and validates collection names', async () => {
+    await expect(createCollection('   ')).rejects.toThrow('Enter a collection name.');
+    const created = await createCollection('  Design inspiration  ');
+    expect(created).toMatchObject({
+      id: expect.any(String),
+      name: 'Design inspiration',
+      createdAt: expect.any(String),
+    });
+    expect(await getCollection(created.id)).toEqual(created);
+    expect(await listCollections()).toEqual([created]);
+    expect(await getActiveCollectionId()).toBeUndefined();
+
+    const activated = await createCollection('Checkout audit', { activate: true });
+    expect(await getActiveCollectionId()).toBe(activated.id);
+
+    const renamed = await renameCollection(created.id, '  Visual references  ');
+    expect(renamed).toEqual({ ...created, name: 'Visual references' });
+    expect(await getCollection(created.id)).toEqual(renamed);
+    await expect(renameCollection(created.id, '  ')).rejects.toThrow('Enter a collection name.');
+    expect(await renameCollection('missing', 'Ignored')).toBeUndefined();
+  });
+
+  it('numbers collection comments sequentially across sites independently of per-site counters', async () => {
+    const siteA = 'https://alpha.test/home';
+    const siteB = 'https://beta.test/pricing';
+
+    // Existing non-collection comment on site A gets #1.
+    const siteOnly = await add({ ...input, pageUrl: siteA, text: 'Site A note' });
+    expect(siteOnly.number).toBe(1);
+    expect(siteOnly.collectionId).toBeUndefined();
+
+    const collection = await createCollection('Inspiration', { activate: true });
+    expect((await getPage(siteA)).nextNumber).toBe(1);
+    expect((await getPage(siteB)).nextNumber).toBe(1);
+
+    const col1 = await add({ ...input, pageUrl: siteA, text: 'Alpha hero' });
+    const col2 = await add({ ...input, pageUrl: siteB, text: 'Beta pricing' });
+    const col3 = await add({ ...input, pageUrl: siteA + '?v=2', text: 'Alpha variant' });
+    expect([col1.number, col2.number, col3.number]).toEqual([1, 2, 3]);
+    expect([col1.collectionId, col2.collectionId, col3.collectionId]).toEqual([
+      collection.id,
+      collection.id,
+      collection.id,
+    ]);
+    expect((await getPage(siteB)).nextNumber).toBe(4);
+
+    // Deleting a collection comment preserves its counter and never reuses the number.
+    await deleteComment(col2.id);
+    const col4 = await add({ ...input, pageUrl: siteB, text: 'Beta footer' });
+    expect(col4.number).toBe(4);
+
+    // Restarting the worker keeps the durable collection counter.
+    await startWorker();
+    const col5 = await add({ ...input, pageUrl: siteA, text: 'After restart' });
+    expect(col5.number).toBe(5);
+
+    // Switching back to No collection resumes per-site numbering without interference.
+    await setActiveCollection(null);
+    expect(await getActiveCollectionId()).toBeUndefined();
+    expect((await getPage(siteA)).nextNumber).toBe(2);
+    expect((await getPage(siteB)).nextNumber).toBe(1);
+    const siteA2 = await add({ ...input, pageUrl: siteA, text: 'Second site A note' });
+    const siteB1 = await add({ ...input, pageUrl: siteB, text: 'First site B note' });
+    expect(siteA2.number).toBe(2);
+    expect(siteA2.collectionId).toBeUndefined();
+    expect(siteB1.number).toBe(1);
+    expect(siteB1.collectionId).toBeUndefined();
+
+    // Site A's list includes both site-only and collection comments on site A.
+    const siteAList = await getList(siteKey(siteA));
+    expect(siteAList.comments.map(({ id }) => id)).toEqual(
+      expect.arrayContaining([siteOnly.id, col1.id, col3.id, col5.id, siteA2.id]),
+    );
+
+    // Collection list includes only comments in that collection across all sites.
+    const colList = await getCollectionList(collection.id);
+    expect(colList.collection).toEqual(collection);
+    expect(colList.comments.map(({ number }) => number)).toEqual([1, 3, 4, 5]);
+  });
+
+  it('assigns distinct collection numbers across simultaneous saves on different sites', async () => {
+    const collection = await createCollection('Concurrent', { activate: true });
+    const saved = await Promise.all(Array.from({ length: 10 }, (_, index) => add({
+      ...input,
+      pageUrl: `https://site-${index}.test/page`,
+      text: `Note ${index}`,
+    })));
+    expect(saved.map(({ number }) => number)).toEqual(Array.from({ length: 10 }, (_, index) => index + 1));
+    expect(saved.every(({ collectionId }) => collectionId === collection.id)).toBe(true);
+  });
+
+  it('keeps existing saved comments with no collectionId field working unchanged', async () => {
+    const legacyComment = {
+      ...input,
+      id: 'legacy-1',
+      number: 5,
+      pageUrl: 'https://legacy.test/page',
+      text: 'Old note',
+      done: false,
+      createdAt: '2026-12-20T18:00:00.000Z',
+      updatedAt: '2026-12-20T18:00:00.000Z',
+    };
+    items = {
+      'site-comments:comment:legacy-1': legacyComment,
+      'site-comments:shot:legacy-1': 'data:image/png;base64,AA==',
+    };
+    await startWorker();
+
+    const col = await createCollection('New group', { activate: true });
+    const colComment = await add({ ...input, pageUrl: 'https://legacy.test/page', text: 'In collection' });
+    expect(colComment.number).toBe(1);
+    expect(colComment.collectionId).toBe(col.id);
+
+    // Legacy comment was not rewritten and retains no collectionId field.
+    expect(items['site-comments:comment:legacy-1']).toEqual(legacyComment);
+    expect(await get('legacy-1')).toEqual({ ...legacyComment, hasScreenshot: true });
+
+    // Switching back to no collection continues from legacy comment #5 -> #6.
+    await setActiveCollection(null);
+    const nextSiteComment = await add({ ...input, pageUrl: 'https://legacy.test/page', text: 'After legacy' });
+    expect(nextSiteComment.number).toBe(6);
+    expect(nextSiteComment.collectionId).toBeUndefined();
+  });
+
+  it('deletes a collection along with its comments, screenshots, counter, and active setting', async () => {
+    const image = 'data:image/png;base64,AA==';
+    const siteOnly = await add({ ...input, pageUrl: 'https://alpha.test/', text: 'Keep site comment' });
+    await setScreenshot(siteOnly.id, image);
+
+    const colA = await createCollection('Remove me', { activate: true });
+    const colA1 = await add({ ...input, pageUrl: 'https://alpha.test/', text: 'A1' });
+    const colA2 = await add({ ...input, pageUrl: 'https://beta.test/', text: 'A2' });
+    await setScreenshot(colA1.id, image);
+    await setScreenshot(colA2.id, image);
+
+    const colB = await createCollection('Keep me', { activate: true });
+    const colB1 = await add({ ...input, pageUrl: 'https://beta.test/', text: 'B1' });
+    await setScreenshot(colB1.id, image);
+
+    await setActiveCollection(colA.id);
+    expect(await getActiveCollectionId()).toBe(colA.id);
+
+    await deleteCollection(colA.id);
+
+    expect(await getCollection(colA.id)).toBeUndefined();
+    expect(await getActiveCollectionId()).toBeUndefined();
+    expect(await get(colA1.id)).toBeUndefined();
+    expect(await get(colA2.id)).toBeUndefined();
+    expect(await getScreenshot(colA1.id)).toBeUndefined();
+    expect(await getScreenshot(colA2.id)).toBeUndefined();
+    expect(Object.keys(items)).not.toContain(`site-comments:collection-next:${colA.id}`);
+
+    // Unrelated comments, collections, and screenshots remain intact.
+    expect(await get(siteOnly.id)).toEqual({ ...siteOnly, hasScreenshot: true });
+    expect(await getScreenshot(siteOnly.id)).toBe(image);
+    expect(await get(colB1.id)).toEqual({ ...colB1, hasScreenshot: true });
+    expect(await getScreenshot(colB1.id)).toBe(image);
+    expect(await listCollections()).toEqual([colB]);
+    expect(await getCollectionList(colA.id)).toEqual({ collection: undefined, comments: [], canClear: false });
+  });
+
+  it('ignores a dangling active collection id and clears collections on clearAll', async () => {
+    items['unrelated'] = 'keep';
+    items['site-comments:active-collection'] = 'deleted-id';
+    await startWorker();
+
+    expect(await getCollectionsState()).toEqual({ collections: [], activeCollectionId: undefined });
+    const saved = await add(input);
+    expect(saved.collectionId).toBeUndefined();
+    expect(saved.number).toBe(1);
+    expect(items['site-comments:active-collection']).toBeUndefined();
+
+    const col = await createCollection('Temp', { activate: true });
+    await expect(setActiveCollection('nonexistent')).rejects.toThrow('no longer exists');
+    expect(await getActiveCollectionId()).toBe(col.id);
+
+    await clearAll();
+    expect(items).toEqual({ unrelated: 'keep' });
+    expect(await listCollections()).toEqual([]);
+    expect(await getActiveCollectionId()).toBeUndefined();
   });
 });

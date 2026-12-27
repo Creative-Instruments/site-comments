@@ -17,10 +17,10 @@
 [hidden] { display: none !important; }
 body { margin: 0; }
 main { width: min(100% - 2rem, 52rem); margin: 0 auto 4rem; }
-h1, h2, h3, p { margin: 0; overflow-wrap: anywhere; }
+h1, h2, h3, h4, p { margin: 0; overflow-wrap: anywhere; }
 h1 { font-size: clamp(2rem, 7vw, 2.75rem); letter-spacing: -.04em; line-height: 1.15; color: var(--violet); }
 h2 { font-size: 1.3rem; line-height: 1.25; }
-h3 { font-size: 1rem; white-space: nowrap; }
+h3, h4 { font-size: 1rem; white-space: nowrap; }
 
 .overview {
   border-top: 8px solid var(--pink);
@@ -47,7 +47,7 @@ a:hover { text-decoration-thickness: 2px; }
 #status { color: var(--plum); margin-top: .65rem; }
 #status:empty { margin: 0; }
 
-button, textarea { font: inherit; border-radius: 0; }
+button, input[type="text"], textarea { font: inherit; border-radius: 0; }
 button {
   cursor: pointer;
   min-height: 2.5rem;
@@ -73,6 +73,14 @@ input[type="checkbox"] { margin: 0; width: 1.05rem; height: 1.05rem; accent-colo
 :focus-visible { outline: 2px solid var(--ink); outline-offset: 3px; box-shadow: 0 0 0 7px var(--lime); }
 ::selection { background: var(--lime); color: var(--ink); }
 
+.site-group { margin-top: 1.75rem; }
+.site-group-heading {
+  color: var(--violet);
+  border-bottom: 2px solid var(--plum);
+  padding-bottom: .25rem;
+}
+.site-group .page-group { margin-top: 1rem; }
+.site-group .page-group h3 { font-size: 1.15rem; line-height: 1.25; white-space: normal; }
 .page-group { margin-top: 1.5rem; }
 .address { display: inline-block; margin-top: .2rem; color: var(--plum); overflow-wrap: anywhere; }
 .comments { display: grid; gap: .65rem; margin-top: .65rem; }
@@ -82,7 +90,7 @@ input[type="checkbox"] { margin: 0; width: 1.05rem; height: 1.05rem; accent-colo
   padding: .65rem clamp(.8rem, 4vw, 1.25rem) 1rem;
   min-width: 0;
 }
-.comment-header h3 {
+.comment-header .comment-number {
   display: grid;
   place-items: center;
   width: max-content;
@@ -98,13 +106,29 @@ input[type="checkbox"] { margin: 0; width: 1.05rem; height: 1.05rem; accent-colo
   line-height: 1;
   font-variant-numeric: tabular-nums;
 }
+.comment-header .collection-label {
+  display: inline-block;
+  padding: .05rem .45rem;
+  border: 1px solid var(--plum);
+  background: var(--paper);
+  color: var(--violet);
+  font-size: .8rem;
+  line-height: 1.35;
+  text-decoration: none;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+.comment-header .collection-label:hover {
+  border-color: var(--ink);
+  text-decoration: underline;
+}
 .comment-header label { margin-left: auto; }
 .comment-header time { color: var(--plum); font-size: .875rem; }
 .comment-text { white-space: pre-wrap; }
 .screenshot { margin-top: .75rem; color: var(--plum); font-size: .875rem; }
 .screenshot img { display: block; max-width: 100%; height: auto; border: 1px solid var(--plum); }
 .comment-actions { margin-top: .75rem; }
-textarea {
+input[type="text"], textarea {
   display: block;
   width: 100%;
   margin: .25rem 0 0;
@@ -113,16 +137,57 @@ textarea {
   background: var(--white);
   color: inherit;
   caret-color: var(--violet);
-  resize: vertical;
 }
+textarea { resize: vertical; }
 .empty { margin-top: 1.5rem; color: var(--plum); }
 
-#sites {
+.index-section { margin-top: 1.5rem; }
+.index-section > h2 { margin-bottom: .65rem; color: var(--violet); font-size: 1.15rem; }
+
+#collections, #sites {
   display: grid;
   gap: .65rem;
-  margin: 1.5rem 0 0;
+  margin: 0;
   padding: 0;
   list-style: none;
+}
+.collection-row {
+  background: var(--white);
+  border: 1px solid var(--plum);
+  padding: .85rem clamp(.8rem, 4vw, 1.25rem);
+}
+.collection-main {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: .75rem;
+  flex-wrap: wrap;
+}
+.collection-link {
+  display: grid;
+  gap: .2rem;
+  text-decoration: none;
+  min-width: 0;
+  flex: 1 1 12rem;
+}
+.collection-link h3 {
+  font-size: 1.15rem;
+  line-height: 1.25;
+  white-space: normal;
+  text-decoration: underline;
+}
+.collection-link:hover h3 { text-decoration-thickness: 2px; }
+.collection-count { color: var(--plum); font-size: .875rem; }
+.collection-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: .5rem;
+}
+.rename-form {
+  margin-top: .75rem;
+  display: grid;
+  gap: .65rem;
 }
 .site-row {
   display: grid;
