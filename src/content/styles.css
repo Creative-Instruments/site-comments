@@ -1,0 +1,217 @@
+.bar, .editor, .pin {
+  --paper: #fff9e9;
+  --ink: #140b2e;
+  --violet: #240d68;
+  --plum: #714f7c;
+  --lime: #adf12a;
+  --pink: #f000c8;
+  --danger: #b42318;
+  --white: #fff;
+  color: var(--ink);
+  font: 14px/1.4 ui-sans-serif, system-ui, sans-serif;
+  color-scheme: light;
+  direction: ltr;
+}
+
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+
+button, textarea { font: inherit; border-radius: 0; }
+
+button:focus-visible, textarea:focus-visible {
+  outline: 2px solid var(--ink);
+  outline-offset: 3px;
+  box-shadow: 0 0 0 7px var(--lime);
+}
+
+.bar, .editor {
+  position: absolute;
+  z-index: 2;
+  pointer-events: auto;
+  cursor: default;
+  border: 1px solid var(--ink);
+  box-shadow: 0 4px 16px #140b2e38;
+}
+
+.bar {
+  z-index: 3;
+  top: 12px;
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  width: max-content;
+  max-width: calc(100% - 24px);
+  padding: 7px;
+  white-space: nowrap;
+  background: var(--violet);
+  color: var(--paper);
+  box-shadow: 0 2px var(--pink), 0 4px 16px #140b2e38;
+}
+
+.bar strong { padding-inline: 5px; font-weight: 700; letter-spacing: -.02em; }
+.bar-actions {
+  display: flex;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.bar .status:empty { display: none; }
+.bar .status { white-space: normal; }
+
+.bar button { border-color: var(--paper); }
+.bar button:focus-visible { outline-color: var(--lime); box-shadow: none; }
+.bar button[aria-pressed="true"] { text-decoration: underline; text-underline-offset: .18em; }
+
+button {
+  cursor: pointer;
+  border: 1px solid var(--plum);
+  padding: 5px 9px;
+  background: var(--white);
+  color: var(--ink);
+}
+
+button:hover:enabled:where(:not(.pin)) { background: var(--paper); border-color: var(--ink); }
+.primary, .bar .primary {
+  border-color: var(--ink);
+  background: var(--lime);
+  font-weight: 700;
+}
+
+.primary:hover:enabled { background: var(--violet); color: var(--paper); }
+.bar .primary:hover:enabled { border-color: var(--paper); }
+
+button:disabled {
+  cursor: default;
+  border: 1px dashed var(--plum);
+  background: var(--paper);
+  color: var(--plum);
+}
+
+.pin {
+  position: absolute;
+  pointer-events: auto;
+  transform: translate(-50%, -50%);
+  display: grid;
+  place-items: center;
+  width: max-content;
+  min-width: 34px;
+  aspect-ratio: 1;
+  border: 2px solid var(--white);
+  border-radius: 50%;
+  background: var(--violet);
+  color: var(--white);
+  padding: 0 5px;
+  box-shadow: 0 2px 6px #140b2e99;
+  font-size: 15px;
+  line-height: 1;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+.pin:hover:where(:not([aria-current="true"], .draft, :focus-visible)) {
+  border-color: var(--lime);
+  box-shadow: 0 3px 8px #140b2ecc;
+}
+.pin[aria-current="true"], .pin.draft {
+  z-index: 1;
+  border: 4px solid var(--lime);
+  box-shadow: 0 0 0 1px var(--ink), 0 2px 6px #140b2e99;
+}
+.pin.draft { border-style: dashed; pointer-events: none; }
+.pin:focus-visible {
+  z-index: 1;
+  outline-color: var(--ink);
+  outline-offset: 2px;
+  box-shadow: 0 0 0 1px var(--ink), 0 0 0 6px var(--lime), 0 2px 6px #140b2e99;
+}
+
+.editor {
+  width: min(300px, calc(100% - 16px));
+  max-height: calc(100% - 16px);
+  overflow: auto;
+  padding: 12px;
+  background: var(--paper);
+}
+
+/* Hide the box from the captured frame without collapsing layout or signaling closure before capture completes. */
+.editor.capturing {
+  opacity: 0;
+  pointer-events: none;
+}
+
+.editor .thumbnail {
+  margin-top: 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.editor .screenshot-image {
+  display: block;
+  max-width: 100%;
+  max-height: 150px;
+  width: auto;
+  height: auto;
+  object-fit: contain;
+  border: 1px solid var(--plum);
+  background: var(--white);
+}
+
+.editor .screenshot-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.editor .anchor-note, .editor .screenshot-note {
+  margin: 0;
+  font-size: 12px;
+  color: var(--plum);
+}
+
+.editor .screenshot-note:empty {
+  display: none;
+}
+
+.editor .retake {
+  font-size: 12px;
+  padding: 3px 8px;
+}
+
+.editor label {
+  display: block;
+  font-weight: 700;
+  margin-bottom: 6px;
+}
+
+.editor textarea {
+  width: 100%;
+  min-height: 72px;
+  resize: vertical;
+  padding: 7px;
+  border: 1px solid var(--plum);
+  background: var(--white);
+  color: inherit;
+  caret-color: var(--violet);
+}
+
+.editor textarea::selection { background: var(--lime); color: var(--ink); }
+
+.editor .buttons {
+  display: flex;
+  justify-content: flex-end;
+  gap: 6px;
+  margin-top: 8px;
+}
+
+.editor .delete { margin-right: auto; }
+.editor .delete:enabled { border-color: var(--danger); color: var(--danger); }
+.editor .delete:hover:enabled { background: var(--danger); color: var(--white); }
+.editor .error { margin: 5px 0 0; color: var(--violet); font-weight: 600; }
+.editor .error:empty { display: none; }

@@ -1,0 +1,31 @@
+# Site Comments developer guide
+
+See the [repository index](index.md) for source and test files.
+
+## Setup and commands
+
+| Command | Purpose |
+| --- | --- |
+| `npm ci` | Install dependencies (Node.js 24.15 or later recommended) |
+| `npm run build` | Build the unpacked extension into `dist/` |
+| `npm run watch` | Rebuild when source or manifest files change |
+| `npm run typecheck` | Check TypeScript |
+| `npm test` | Run Vitest unit tests |
+| `npx playwright install chromium --no-shell` | Install the Playwright browser |
+| `npm run test:e2e` | Test in a disposable Chromium profile |
+
+In Chrome 130 or later, open `chrome://extensions`, enable Developer mode, choose **Load unpacked**, and select `dist/`. After rebuilding, reload the extension there and refresh the site tab.
+
+## Architecture
+
+- **Toolbar and overlay.** The Manifest V3 toolbar action grants temporary access to the active tab. The [service worker](src/background.ts) injects the content script into the main frame. An isolated Shadow DOM hosts the [toolbar, pins](src/content/index.ts), and [editor](src/content/editor.ts). The [anchor code](src/content/anchor.ts) checks selectors, tags, text, and recorded hash routes when locating or rechecking an element. Hidden pins stay in the list, and the editor keeps its draft if its pin goes out of view.
+- **Storage.** The [shared store](src/store.ts) reads from `chrome.storage.local` and sends writes through one service worker queue. A comment and its site’s next pin number are saved together. Screenshot data uses separate keys so metadata reads stay small. Existing comment numbers carry forward from older versions.
+- **Capture.** On **Save** or **Retake screenshot**, the content script hides the editor, keeps the pin visible, and waits for the next paint. The service worker queues capture requests around Chrome’s rate limit and asks the tab for fresh geometry before calling `chrome.tabs.captureVisibleTab`. The [capture module](src/screenshot.ts) crops at the device pixel ratio using `OffscreenCanvas` and stores WebP or JPEG. A capture failure preserves the comment, and the editor offers a retake.
+- **List and export.** [Open list](src/list/index.ts) opens the current site’s notes. When Chrome blocks toolbar injection, the action opens **All sites**. An inline PDF opens its site’s list. The list subscribes to storage changes and loads screenshot data as comments approach the viewport. [Export formatting](src/list/export.ts) handles Markdown, rich clipboard HTML, and standalone HTML. [Clipboard images](src/list/clipboard-images.ts) converts screenshots to PNG or JPEG for rich copy, and to PNG for **Copy screenshot**.
+- **Build.** [esbuild](scripts/build.mjs) bundles TypeScript and CSS and copies the [manifest](manifest.json), icons, and list HTML into `dist/`. The production manifest uses `activeTab` and the production overlay uses a closed Shadow DOM.
+
+## Browser verification
+
+The [verification skill](.claude/skills/verify-site-comments/SKILL.md) and [feature recipes](.claude/skills/verify-site-comments/features/README.md) exercise the extension against loopback fixtures in a disposable Chromium profile. Run `preflight`, then follow the launch, doctor, feature, and cleanup steps. The runner builds into a scratch directory and saves evidence under the gitignored `.verify-evidence/` directory.
+
+The Playwright test build grants `<all_urls>` so capture can run without a physical toolbar click. It also exposes the Shadow DOM and hooks for toolbar toggling and simulated capture errors. Distribute the production build from `npm run build`.

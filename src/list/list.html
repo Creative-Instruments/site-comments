@@ -1,0 +1,72 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Site Comments</title>
+    <link rel="stylesheet" href="list.css">
+    <script type="module" src="list.js"></script>
+  </head>
+  <body>
+    <main>
+      <header class="overview">
+        <a id="all-sites" href="list.html" hidden>All sites</a>
+        <h1 id="title">All sites</h1>
+        <p id="count">Loading…</p>
+        <div id="exports" class="controls" hidden>
+          <button id="copy-rich" class="primary" type="button" disabled
+            title="If screenshots do not paste together, use Copy screenshot on a comment or Save as HTML file.">Copy with screenshots</button>
+          <button id="copy-markdown" type="button" disabled>Copy as Markdown</button>
+          <button id="save-html" type="button" disabled>Save as HTML file</button>
+        </div>
+        <div class="filters">
+          <label id="site-filter" hidden><input id="hide-done" type="checkbox"> Hide done</label>
+          <button id="clear" class="destructive" type="button" disabled>Clear all</button>
+        </div>
+        <p id="status" role="status"></p>
+      </header>
+      <ul id="sites" hidden></ul>
+      <div id="groups"></div>
+      <p id="empty" class="empty" hidden></p>
+    </main>
+    <template id="site-row">
+      <li>
+        <a class="site-row">
+          <h2></h2>
+          <p class="site-count"></p>
+          <p class="last-comment">Last comment <time></time></p>
+        </a>
+      </li>
+    </template>
+    <template id="page-group">
+      <section class="page-group">
+        <h2></h2>
+        <a class="address" target="_blank" rel="noopener noreferrer"></a>
+        <div class="comments"></div>
+      </section>
+    </template>
+    <template id="comment">
+      <article class="comment">
+        <header class="comment-header">
+          <h3></h3>
+          <time></time>
+          <label><input type="checkbox"> Done</label>
+        </header>
+        <p class="comment-text"></p>
+        <div class="screenshot" hidden></div>
+        <div class="comment-actions">
+          <button class="copy-screenshot" type="button" hidden>Copy screenshot</button>
+          <button class="edit" type="button">Edit</button>
+          <button class="delete destructive" type="button">Delete</button>
+        </div>
+        <form hidden>
+          <label>Comment text<textarea rows="3" required></textarea></label>
+          <div class="comment-actions">
+            <button class="primary" type="submit">Save</button>
+            <button class="cancel" type="button">Cancel</button>
+          </div>
+        </form>
+      </article>
+    </template>
+  </body>
+</html>

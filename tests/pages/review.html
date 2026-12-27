@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Example review page</title>
+  <style>
+    body { margin: 0; padding: 40px; min-height: 1800px; font: 18px system-ui; }
+    #heading, #second, #inside { box-sizing: border-box; display: block; width: 50%; height: 80px; margin: 50px 0; }
+    #inside { background: #efdad3; }
+    #heading { background: #dce4cb; }
+    #second { background: #e0def3; }
+    #part[hidden] { display: none; }
+    button { color: navy; }
+  </style>
+</head>
+<body id="section">
+  <h1 id="heading">Review this heading</h1>
+  <a id="second" href="/another.html">Review this link</a>
+  <button id="show-tab" type="button" onclick="document.getElementById('part').hidden = false">Show tab</button>
+  <button id="hide-tab" type="button" onclick="document.getElementById('part').hidden = true">Hide tab</button>
+  <section id="part">
+    <div id="inside">Only visible in this tab</div>
+  </section>
+</body>
+</html>

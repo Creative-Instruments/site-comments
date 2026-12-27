@@ -1,0 +1,18 @@
+node_modules/
+dist/
+*.zip
+.DS_Store
+
+# Local dotenv files
+.env
+.env.*
+!.env.example
+!.env.sample
+!.env.template
+
+# Playwright output
+test-results/
+playwright-report/
+
+# Verification skill evidence
+.verify-evidence/
