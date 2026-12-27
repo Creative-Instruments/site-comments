@@ -54,9 +54,9 @@ describe('phone debugger lifecycle', () => {
         local: { get: vi.fn().mockResolvedValue({}), set: vi.fn().mockResolvedValue(undefined) },
         session: {
           getKeys: async () => Object.keys(records),
-          get: async (key: string) => ({ [key]: records[key] }),
+          get: async (keys: string | string[]) => Object.fromEntries([keys].flat().map(key => [key, records[key]])),
           set: async (changes: Record<string, unknown>) => Object.assign(records, changes),
-          remove: async (key: string) => { delete records[key]; },
+          remove: async (keys: string | string[]) => { for (const key of [keys].flat()) delete records[key]; },
         },
       },
       tabs: {
@@ -80,6 +80,10 @@ describe('phone debugger lifecycle', () => {
       .toEqual({ active: 'iphone', preset: 'iphone', enlarge: true });
     expect(reload).toHaveBeenCalledExactlyOnceWith(tabId);
     expect(detach).not.toHaveBeenCalled();
+    expect(send).toHaveBeenCalledExactlyOnceWith(tabId, {
+      type: 'site-comments:phone-reload-loading',
+    }, { frameId: 0 });
+    send.mockClear();
   });
 
   afterEach(() => vi.unstubAllGlobals());
@@ -118,7 +122,7 @@ describe('phone debugger lifecycle', () => {
     expect(detach).not.toHaveBeenCalled();
     await request({ action: 'desktop' });
     expect(detach).toHaveBeenCalledExactlyOnceWith({ tabId });
-    expect(records).toEqual({ ['site-comments:desktop-restore:' + tabId]: true });
+    expect(records).toEqual({ ['site-comments:desktop-restore:' + tabId]: true, ['site-comments:mode-reload:' + tabId]: true });
   });
 
   it('detaches an owned session even when its session record disappeared', async () => {

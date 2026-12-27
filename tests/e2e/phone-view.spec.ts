@@ -61,7 +61,11 @@ const test = base.extend<{ setupPhone: () => Promise<{ page: Page; worker: Worke
       const port = typeof address === 'object' ? address?.port : undefined;
       const html = fixture.replace('SERVER_LAYOUT', mobile ? 'Mobile page from server' : 'Desktop page from server')
         .replace('OTHER_SITE', `http://localhost:${port}/phone.html`);
-      response.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' }).end(html);
+      const respond = () => response.writeHead(200, {
+        'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store',
+      }).end(html);
+      if (request.headers.cookie?.includes('slow-phone-reload=1')) setTimeout(respond, 7_200);
+      else respond();
     });
     try {
       await promisify(execFile)(process.execPath, ['scripts/build.mjs', '--test', dist]);
@@ -622,4 +626,73 @@ test('captures a pin near the bottom of the emulated viewport in a short Chrome 
   const pixels = await inspectShot(page, shot);
   expect(pixels).toMatchObject({ width: 1074, height: 600 });
   expect(pixels.green).toBeGreaterThan(190_000);
+});
+
+test('Done after staying on Desktop view does not reopen the overlay on reload', async ({ setupPhone }) => {
+  const { page, worker, tabId } = await setupPhone();
+  const role = (name: string) => page.getByRole('button', { name, exact: true });
+  await role('Phone view').click();
+  await expect(role('Desktop view')).toBeEnabled();
+  await page.evaluate(() => {
+    window.onbeforeunload = event => {
+      event.preventDefault();
+      event.returnValue = '';
+    };
+  });
+  const stay = page.waitForEvent('dialog', { timeout: 8_000 }).then(async dialog => {
+    expect(dialog.type()).toBe('beforeunload');
+    await dialog.dismiss();
+  });
+  await Promise.all([stay, tap(worker, tabId, role('Desktop view'))]);
+  await page.evaluate(() => { window.onbeforeunload = null; });
+  await expect(role('Phone view')).toBeEnabled();
+  await role('Done').click();
+  await expect(page.getByRole('toolbar', { name: 'Site Comments' })).toBeHidden();
+  const pending = await worker.evaluate(async id => (await chrome.storage.session.getKeys()).includes(
+    'site-comments:desktop-restore:' + id,
+  ), tabId);
+  expect(pending).toBe(false);
+  await page.reload();
+  await expect(page.getByRole('heading', { name: 'Desktop page from server' })).toBeVisible();
+  await expect(page.getByRole('toolbar', { name: 'Site Comments' })).toBeHidden();
+});
+
+test('keeps the old editor locked past five seconds after Leave during a slow server reload', async ({ setupPhone }) => {
+  const { page, worker, tabId } = await setupPhone();
+  const role = (name: string) => page.getByRole('button', { name, exact: true });
+  const editor = page.getByRole('textbox', { name: 'Comment 1', exact: true });
+  await role('Phone view').click();
+  await expect(role('Desktop view')).toBeEnabled();
+  await tap(worker, tabId, page.locator('#target'), { x: 155, y: 110 });
+  await editor.fill('Saved before the slow reload');
+  await tap(worker, tabId, role('Save'));
+  await expect(editor).toBeHidden();
+  await tap(worker, tabId, role('Comment 1'));
+  await page.context().addCookies([{ name: 'slow-phone-reload', value: '1', url: page.url() }]);
+  await page.evaluate(() => {
+    window.addEventListener('beforeunload', event => {
+      event.preventDefault();
+      event.returnValue = '';
+      setTimeout(() => {
+        const root = document.querySelector('[data-site-comments]')?.shadowRoot;
+        const text = root?.querySelector('textarea');
+        console.info('slow-reload editor ' + JSON.stringify({ readOnly: text?.readOnly, value: text?.value }));
+      }, 5_800);
+    });
+  });
+
+  const observation = page.waitForEvent('console', {
+    predicate: message => message.text().startsWith('slow-reload editor '),
+    timeout: 9_000,
+  });
+  const leave = page.waitForEvent('dialog', { timeout: 8_000 }).then(async dialog => {
+    expect(dialog.type()).toBe('beforeunload');
+    await dialog.accept();
+  });
+  const [report] = await Promise.all([observation, leave, tap(worker, tabId, role('Desktop view'))]);
+  expect(JSON.parse(report.text().replace('slow-reload editor ', ''))).toEqual({
+    readOnly: true, value: 'Saved before the slow reload',
+  });
+  await expect(page.getByRole('heading', { name: 'Desktop page from server' })).toBeVisible();
+  await expect(role('Phone view')).toBeEnabled();
 });

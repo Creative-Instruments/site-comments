@@ -13,6 +13,7 @@ const sessionPrefix = 'site-comments:phone-tab:';
 const transitions = new Map<number, Promise<PhoneViewState>>();
 const detaching = new Set<number>();
 const desktopRestorePrefix = 'site-comments:desktop-restore:';
+const modeReloadPrefix = 'site-comments:mode-reload:';
 const reloadWatch = new Map<number, ReturnType<typeof setTimeout>>();
 const reloadStartTimeout = 3_000;
 
@@ -123,8 +124,9 @@ function clearReloadWatch(tabId: number): void {
   reloadWatch.delete(tabId);
 }
 
-function reloadPage(tabId: number): void {
+async function reloadPage(tabId: number): Promise<void> {
   clearReloadWatch(tabId);
+  await chrome.storage.session.set({ [modeReloadPrefix + tabId]: true });
   const release = () => {
     if (reloadWatch.get(tabId) !== watch) return;
     clearReloadWatch(tabId);
@@ -134,9 +136,14 @@ function reloadPage(tabId: number): void {
   const watch = setTimeout(release, reloadStartTimeout);
   reloadWatch.set(tabId, watch);
   void chrome.tabs.reload(tabId).catch(() => {
-    void chrome.storage.session.remove(desktopRestorePrefix + tabId).catch(() => {});
     release();
+    void forgetReload(tabId).catch(() => {});
   });
+}
+
+function forgetReload(tabId: number): Promise<void> {
+  clearReloadWatch(tabId);
+  return chrome.storage.session.remove([desktopRestorePrefix + tabId, modeReloadPrefix + tabId]);
 }
 
 async function desktopPage(tabId: number, closeOverlay: boolean): Promise<void> {
@@ -150,7 +157,7 @@ async function desktopPage(tabId: number, closeOverlay: boolean): Promise<void> 
 
   if (closeOverlay) await chrome.storage.session.remove(desktopRestorePrefix + tabId);
   else await chrome.storage.session.set({ [desktopRestorePrefix + tabId]: true });
-  reloadPage(tabId);
+  await reloadPage(tabId);
 }
 
 async function detach(tabId: number): Promise<void> {
@@ -191,7 +198,7 @@ async function start(
     await chrome.storage.session.set({ [sessionPrefix + tabId]: next });
     await chrome.storage.local.set({ [preferenceKey]: preset });
     const state = await fitState(tabId, next);
-    reloadPage(tabId);
+    await reloadPage(tabId);
     return state;
   } catch (error) {
     await detach(tabId);
@@ -227,10 +234,18 @@ async function refreshFit(tabId: number, windowId: number): Promise<void> {
 
 export function registerPhoneView(ensureOverlay: (tabId: number) => Promise<void>): void {
   const ready = phoneViewReady = reconcileStartup().catch(() => {});
-  chrome.runtime.onMessage.addListener((message, sender, respond: (response: PhoneViewResponse) => void) => {
-    if (sender.id !== chrome.runtime.id || sender.frameId !== 0 || message?.type !== 'site-comments:phone-view') return;
-    const tabId = sender.tab?.id;
-    if (tabId === undefined) return;
+  chrome.runtime.onMessage.addListener((message, sender, respond: (response: PhoneViewResponse | boolean) => void) => {
+    if (sender.id !== chrome.runtime.id || sender.frameId !== 0 || sender.tab?.id === undefined) return;
+    const tabId = sender.tab.id;
+    if (message?.type === 'site-comments:overlay-closed') {
+      void forgetReload(tabId).then(() => respond(true), () => respond(false));
+      return true;
+    }
+    if (message?.type === 'site-comments:phone-reload-status') {
+      void chrome.tabs.get(tabId).then(tab => respond(tab.status === 'loading'), () => respond(false));
+      return true;
+    }
+    if (message?.type !== 'site-comments:phone-view') return;
 
     const run = async (): Promise<PhoneViewState> => {
       await ready;
@@ -250,8 +265,7 @@ export function registerPhoneView(ensureOverlay: (tabId: number) => Promise<void
           if ((await currentSession(tabId)).owned) {
             await stop(tabId, message.closeOverlay === true);
           } else if (message.closeOverlay === true) {
-            clearReloadWatch(tabId);
-            await chrome.storage.session.remove(desktopRestorePrefix + tabId);
+            await forgetReload(tabId);
             return { ...await savedState(tabId), closeOverlay: true };
           }
         } else if (
@@ -293,13 +307,23 @@ export function registerPhoneView(ensureOverlay: (tabId: number) => Promise<void
   });
 
   chrome.tabs.onUpdated.addListener((tabId, change) => {
-    if (change.status === 'loading') clearReloadWatch(tabId);
+    if (change.status === 'loading') {
+      clearReloadWatch(tabId);
+      const key = modeReloadPrefix + tabId;
+      void chrome.storage.session.get(key).then(items => {
+        if (!items[key]) return;
+        // A late Leave can start loading after the watchdog released the old overlay.
+        return chrome.tabs.sendMessage(tabId, { type: 'site-comments:phone-reload-loading' }, { frameId: 0 });
+      }).catch(() => {});
+    }
     if (change.status !== 'complete') return;
     void (async () => {
       await ready;
       const desktopKey = desktopRestorePrefix + tabId;
-      const restore = (await chrome.storage.session.get(desktopKey))[desktopKey] === true;
-      if (restore) await chrome.storage.session.remove(desktopKey);
+      const modeKey = modeReloadPrefix + tabId;
+      const items = await chrome.storage.session.get([desktopKey, modeKey]);
+      const restore = items[desktopKey] === true;
+      if (restore || items[modeKey]) await chrome.storage.session.remove([desktopKey, modeKey]);
       if (restore || await readSession(tabId)) {
         // activeTab still applies after same-origin navigation. A different
         // origin needs the user to click the extension action again.
@@ -310,8 +334,7 @@ export function registerPhoneView(ensureOverlay: (tabId: number) => Promise<void
 
   chrome.tabs.onRemoved.addListener(tabId => {
     void forgetSession(tabId).catch(() => {});
-    clearReloadWatch(tabId);
-    void chrome.storage.session.remove(desktopRestorePrefix + tabId).catch(() => {});
+    void forgetReload(tabId).catch(() => {});
   });
 
   chrome.tabs.onAttached.addListener((tabId, { newWindowId }) => {

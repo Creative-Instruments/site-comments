@@ -94,7 +94,7 @@ class CommentMode {
   private phoneBusy = true;
   private reloading = false;
   private reloadTimeout?: number;
-  private reloadNavigation?: AbortSignal;
+  private awaitingModeReload = false;
   private readonly usePage = button('Use the page');
   private readonly collectionSelect = document.createElement('select');
   private readonly newCollectionForm = document.createElement('form');
@@ -290,14 +290,6 @@ class CommentMode {
       characterData: true,
       subtree: true,
     });
-    window.navigation.addEventListener('navigate', event => {
-      if (event.navigationType !== 'reload' || event.destination.sameDocument) return;
-      this.reloadNavigation = event.signal;
-      event.signal.addEventListener('abort', () => {
-        this.reloadNavigation = undefined;
-        if (this.reloading) this.reloadFailed();
-      }, { once: true, signal: this.abort.signal });
-    }, { signal: this.abort.signal });
     chrome.runtime.onMessage.addListener(this.onMessage);
     this.unsubscribe = subscribe(() => void this.refresh());
     this.contextCheck = window.setInterval(() => this.checkContext(), 1_000);
@@ -371,11 +363,20 @@ class CommentMode {
     this.reloading = reloading;
     clearTimeout(this.reloadTimeout);
     if (reloading) {
-      this.reloadTimeout = window.setTimeout(() => {
-        // Keep protecting the old document while a main-frame reload is in progress.
-        // A tab-level loading event alone could have come from an iframe or route change.
-        if (!this.reloadNavigation || this.reloadNavigation.aborted) this.reloadFailed();
-      }, 5_000);
+      this.awaitingModeReload = true;
+      this.reloadTimeout = window.setTimeout(() => void this.checkReload(), 5_000);
+    }
+  }
+
+  private async checkReload(): Promise<void> {
+    const watching = this.reloadTimeout;
+    try {
+      const loading = await this.runtime.sendMessage({ type: 'site-comments:phone-reload-status' }) as boolean;
+      if (this.abort.signal.aborted || !this.reloading || watching !== this.reloadTimeout) return;
+      if (loading) this.setReloading(true);
+      else this.reloadFailed();
+    } catch (error) {
+      if (this.checkContext(error) && this.reloading && watching === this.reloadTimeout) this.setReloading(true);
     }
   }
 
@@ -390,7 +391,9 @@ class CommentMode {
     if (this.phoneState.active || this.phoneBusy || this.reloading) {
       await this.changePhoneView('desktop', true);
     } else {
-      this.onDone();
+      // A canceled desktop reload can still have a pending overlay restore.
+      await this.runtime.sendMessage({ type: 'site-comments:overlay-closed' }).catch(() => {});
+      if (!this.abort.signal.aborted) this.onDone();
     }
   }
 
@@ -458,8 +461,14 @@ class CommentMode {
         if (!keepPage && message.closeOverlay) this.onDone();
         return;
       }
+      case 'site-comments:phone-reload-loading':
+        if (this.awaitingModeReload) {
+          this.setReloading(true);
+          this.renderPhoneState();
+        }
+        return;
       case 'site-comments:phone-reload-failed':
-        this.reloadFailed();
+        void this.checkReload();
         return;
       case MEASURE_CAPTURE_MESSAGE:
         if (!message.commentId) return;
