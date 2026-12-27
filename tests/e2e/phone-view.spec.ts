@@ -485,13 +485,22 @@ test('choosing Stay in either direction unlocks the toolbar when no reload start
       event.returnValue = '';
     });
   });
+  // Simulate a stray loading event clearing the worker's watchdog. The
+  // outgoing document still has to release its own editor lock.
+  await worker.evaluate(() => {
+    const send = chrome.tabs.sendMessage.bind(chrome.tabs);
+    chrome.tabs.sendMessage = (async (tabId: number, message: { type?: string }, options?: chrome.tabs.MessageSendOptions) => {
+      if (message.type === 'site-comments:phone-reload-failed') return;
+      return send(tabId, message, options);
+    }) as typeof chrome.tabs.sendMessage;
+  });
   const stay = async (activate: () => Promise<void>) => {
     const handled = page.waitForEvent('dialog').then(async dialog => {
       expect(dialog.type()).toBe('beforeunload');
       await dialog.dismiss();
     });
     await Promise.all([handled, activate()]);
-    await expect(page.getByText('Reload when you’re ready.', { exact: true })).toBeVisible();
+    await expect(page.getByText('Reload when you’re ready.', { exact: true })).toBeVisible({ timeout: 8_000 });
     await expect(page.locator('html')).toHaveAttribute('data-original', 'yes');
   };
 
@@ -523,4 +532,94 @@ test('Done closes the overlay and detaches before the reload watchdog expires', 
   await tap(worker, tabId, role('Done'));
   await expect(page.getByRole('toolbar', { name: 'Site Comments' })).toBeHidden();
   await expect.poll(() => extensionAttached(worker, tabId)).toBe(false);
+});
+
+test('leaving after a slow Chrome prompt restores the desktop overlay', async ({ setupPhone }) => {
+  const { page, worker, tabId } = await setupPhone();
+  const role = (name: string) => page.getByRole('button', { name, exact: true });
+  await role('Phone view').click();
+  await expect(role('Desktop view')).toBeEnabled();
+  await page.evaluate(() => window.addEventListener('beforeunload', event => {
+    event.preventDefault();
+    event.returnValue = '';
+  }));
+  const accept = page.waitForEvent('dialog').then(async dialog => {
+    expect(dialog.type()).toBe('beforeunload');
+    await new Promise(resolve => setTimeout(resolve, 4_200));
+    await dialog.accept();
+  });
+  await Promise.all([tap(worker, tabId, role('Desktop view')), accept]);
+  await expect(page.getByRole('heading', { name: 'Desktop page from server' })).toBeVisible();
+  await expect(role('Phone view')).toBeEnabled();
+  await expect.poll(() => extensionAttached(worker, tabId)).toBe(false);
+});
+
+test('the Chrome action cannot detach a phone tab while its screenshot is queued', async ({ setupPhone }) => {
+  const { page, worker, tabId } = await setupPhone();
+  const role = (name: string) => page.getByRole('button', { name, exact: true });
+  await role('Phone view').click();
+  await expect(role('Desktop view')).toBeEnabled();
+  await tap(worker, tabId, page.locator('#target'), { x: 155, y: 110 });
+  await page.getByRole('textbox', { name: 'Comment 1', exact: true }).fill('Keep the phone frame');
+  await worker.evaluate(() => (globalThis as typeof globalThis & {
+    holdCaptureQueueForTest: () => Promise<void>;
+  }).holdCaptureQueueForTest());
+  try {
+    await tap(worker, tabId, role('Save'));
+    await expect(page.getByRole('toolbar', { name: 'Site Comments' })).toBeHidden();
+    await clickChromeAction(page.context(), worker, page);
+    expect(await extensionAttached(worker, tabId)).toBe(true);
+  } finally {
+    await worker.evaluate(() => (globalThis as typeof globalThis & {
+      releaseCaptureQueueForTest: () => void;
+    }).releaseCaptureQueueForTest());
+  }
+  await expect(role('Desktop view')).toBeEnabled();
+  await tap(worker, tabId, role('Comment 1'));
+  const shot = await page.getByRole('img', { name: 'Screenshot for comment 1' }).getAttribute('src');
+  expect(await inspectShot(page, shot!)).toMatchObject({ width: 1074, height: 642 });
+});
+
+test('keeps the editor controls above the bottom phone toolbar', async ({ setupPhone }) => {
+  const { page, worker, tabId } = await setupPhone();
+  const role = (name: string) => page.getByRole('button', { name, exact: true });
+  await role('Phone view').click();
+  await expect(role('Desktop view')).toBeEnabled();
+  await tap(worker, tabId, role('Move toolbar to bottom'));
+  await page.locator('#target').evaluate((target: HTMLElement) => { target.style.top = '600px'; });
+  await tap(worker, tabId, page.locator('#target'), { x: 155, y: 10 });
+  const toolbar = await page.getByRole('toolbar', { name: 'Site Comments' }).boundingBox();
+  for (const name of ['Save', 'Cancel']) {
+    const control = await role(name).boundingBox();
+    expect(control!.y + control!.height).toBeLessThan(toolbar!.y);
+  }
+  await tap(worker, tabId, role('Cancel'));
+  await expect(page.getByRole('textbox', { name: 'Comment 1', exact: true })).toBeHidden();
+});
+
+test('captures a pin near the bottom of the emulated viewport in a short Chrome window', async ({ setupPhone }) => {
+  const { page, worker, tabId } = await setupPhone();
+  const role = (name: string) => page.getByRole('button', { name, exact: true });
+  await role('Phone view').click();
+  await expect(role('Desktop view')).toBeEnabled();
+  await worker.evaluate(async id => {
+    const { windowId } = await chrome.tabs.get(id);
+    await chrome.windows.update(windowId, { width: 950, height: 620 });
+  }, tabId);
+  await expect(page.getByText('Enlarge the Chrome window to see the full phone view.')).toBeVisible();
+  await page.locator('#target').evaluate((target: HTMLElement) => {
+    target.style.top = '740px';
+    target.style.height = '84px';
+  });
+  await tap(worker, tabId, page.locator('#target'));
+  await page.getByRole('textbox', { name: 'Comment 1', exact: true }).fill('Near the bottom');
+  await tap(worker, tabId, role('Save'));
+  await expect(page.getByRole('textbox', { name: 'Comment 1', exact: true })).toBeHidden();
+  const shot = await worker.evaluate(async () => {
+    const key = (await chrome.storage.local.getKeys()).find(key => key.startsWith('site-comments:shot:'));
+    return key ? (await chrome.storage.local.get(key))[key] as string : '';
+  });
+  const pixels = await inspectShot(page, shot);
+  expect(pixels).toMatchObject({ width: 1074, height: 600 });
+  expect(pixels.green).toBeGreaterThan(190_000);
 });

@@ -93,6 +93,8 @@ class CommentMode {
   private phoneState: PhoneViewState = { preset: 'iphone' };
   private phoneBusy = true;
   private reloading = false;
+  private reloadTimeout?: number;
+  private reloadNavigation?: AbortSignal;
   private readonly usePage = button('Use the page');
   private readonly collectionSelect = document.createElement('select');
   private readonly newCollectionForm = document.createElement('form');
@@ -288,6 +290,14 @@ class CommentMode {
       characterData: true,
       subtree: true,
     });
+    window.navigation.addEventListener('navigate', event => {
+      if (event.navigationType !== 'reload' || event.destination.sameDocument) return;
+      this.reloadNavigation = event.signal;
+      event.signal.addEventListener('abort', () => {
+        this.reloadNavigation = undefined;
+        if (this.reloading) this.reloadFailed();
+      }, { once: true, signal: this.abort.signal });
+    }, { signal: this.abort.signal });
     chrome.runtime.onMessage.addListener(this.onMessage);
     this.unsubscribe = subscribe(() => void this.refresh());
     this.contextCheck = window.setInterval(() => this.checkContext(), 1_000);
@@ -297,6 +307,7 @@ class CommentMode {
 
   stop(): void {
     this.abort.abort();
+    clearTimeout(this.reloadTimeout);
     clearInterval(this.contextCheck);
     this.resizeObserver.disconnect();
     this.mutationObserver.disconnect();
@@ -348,13 +359,34 @@ class CommentMode {
     iconControl(this.moveToolbar, this.toolbarBottom ? 'Move toolbar to top' : 'Move toolbar to bottom',
       this.toolbarBottom ? '↑' : '↓', compact);
     this.phoneButton.disabled = this.presetSelect.disabled = this.phoneBusy || this.capturing || this.reloading;
+    this.doneButton.disabled = this.capturing;
     this.presetSelect.value = preset;
     this.editor.setBusy(this.busy || this.phoneBusy || this.reloading);
     this.setCollectionControlsDisabled(false);
     this.fitNotice.textContent = active && enlarge ? 'Enlarge the Chrome window to see the full phone view.' : '';
+    this.scheduleLayout();
+  }
+
+  private setReloading(reloading: boolean): void {
+    this.reloading = reloading;
+    clearTimeout(this.reloadTimeout);
+    if (reloading) {
+      this.reloadTimeout = window.setTimeout(() => {
+        // Keep protecting the old document while a main-frame reload is in progress.
+        // A tab-level loading event alone could have come from an iframe or route change.
+        if (!this.reloadNavigation || this.reloadNavigation.aborted) this.reloadFailed();
+      }, 5_000);
+    }
+  }
+
+  private reloadFailed(): void {
+    this.setReloading(false);
+    this.phoneNotice.textContent = 'Reload when you’re ready.';
+    this.renderPhoneState();
   }
 
   private async finish(): Promise<void> {
+    if (this.busy || this.capturing) return;
     if (this.phoneState.active || this.phoneBusy || this.reloading) {
       await this.changePhoneView('desktop', true);
     } else {
@@ -363,7 +395,7 @@ class CommentMode {
   }
 
   private async changePhoneView(action: 'state' | 'phone' | 'desktop' | 'preset', closeOverlay = false): Promise<void> {
-    if (!closeOverlay && ((action !== 'state' && this.phoneBusy) || this.capturing || this.reloading)) return;
+    if (this.busy || this.capturing || (!closeOverlay && ((action !== 'state' && this.phoneBusy) || this.reloading))) return;
     const preset = this.presetSelect.value;
     if (!isPhonePreset(preset)) return;
     if (action === 'phone' && this.hasUnsavedWork()) {
@@ -384,13 +416,13 @@ class CommentMode {
         if (response.error) this.phoneNotice.textContent = response.error;
         else if (response.closeOverlay) {
           if (this.hasUnsavedWork()) {
-            this.reloading = false;
+            this.setReloading(false);
             this.phoneNotice.textContent = 'Desktop view is on. Reload when you’re ready.';
           } else {
             this.onDone();
           }
         } else if (action === 'phone' && response.active === preset) {
-          this.reloading = true;
+          this.setReloading(true);
         }
       }
     } catch (error) {
@@ -419,7 +451,7 @@ class CommentMode {
       case 'site-comments:phone-ended': {
         const keepPage = this.hasUnsavedWork();
         this.phoneState = { preset: this.phoneState.preset };
-        this.reloading = !keepPage;
+        this.setReloading(!keepPage);
         this.phoneNotice.textContent = keepPage ? 'Desktop view is on. Reload when you’re ready.' : '';
         this.renderPhoneState();
         sendResponse(keepPage);
@@ -427,9 +459,7 @@ class CommentMode {
         return;
       }
       case 'site-comments:phone-reload-failed':
-        this.reloading = false;
-        this.phoneNotice.textContent = 'Reload when you’re ready.';
-        this.renderPhoneState();
+        this.reloadFailed();
         return;
       case MEASURE_CAPTURE_MESSAGE:
         if (!message.commentId) return;
@@ -1115,7 +1145,12 @@ class CommentMode {
           point = resolve(pin.comment.anchor, pin.element);
         }
       }
-      if (!this.capturing) this.editor.position(point);
+      if (!this.capturing) {
+        const footer = this.phoneState.active && this.toolbarBottom
+          ? Math.min(this.bar.getBoundingClientRect().top, this.bar.lastElementChild!.getBoundingClientRect().top)
+          : undefined;
+        this.editor.position(point, footer);
+      }
     }
 
     for (const element of this.observedElements) {

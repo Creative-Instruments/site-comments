@@ -179,18 +179,19 @@ export class CommentEditor {
     this.error.textContent = text;
   }
 
-  position(point: { x: number; y: number } | null): void {
+  position(point: { x: number; y: number } | null, bottom = innerHeight): void {
     this.anchorNote.hidden = !!point;
+    this.panel.style.maxHeight = bottom < innerHeight ? `${Math.max(0, bottom - 16)}px` : '';
     const { offsetWidth: width, offsetHeight: height } = this.panel;
     let preferredLeft = Number.parseFloat(this.panel.style.left) || 8;
     let preferredTop = Number.parseFloat(this.panel.style.top) || 8;
     if (point) {
       const { x, y } = point;
       preferredLeft = x + 20 + width <= innerWidth ? x + 20 : x - width - 20;
-      preferredTop = y + 20 + height <= innerHeight ? y + 20 : y - height - 20;
+      preferredTop = y + 20 + height <= bottom ? y + 20 : y - height - 20;
     }
     this.panel.style.left = `${Math.max(8, Math.min(preferredLeft, innerWidth - width - 8))}px`;
-    this.panel.style.top = `${Math.max(8, Math.min(preferredTop, innerHeight - height - 8))}px`;
+    this.panel.style.top = `${Math.max(8, Math.min(preferredTop, bottom - height - 8))}px`;
   }
 
   private clearScreenshot(): void {

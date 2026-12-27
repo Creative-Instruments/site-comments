@@ -118,7 +118,7 @@ describe('phone debugger lifecycle', () => {
     expect(detach).not.toHaveBeenCalled();
     await request({ action: 'desktop' });
     expect(detach).toHaveBeenCalledExactlyOnceWith({ tabId });
-    expect(records).toEqual({});
+    expect(records).toEqual({ ['site-comments:desktop-restore:' + tabId]: true });
   });
 
   it('detaches an owned session even when its session record disappeared', async () => {

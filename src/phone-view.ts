@@ -12,9 +12,11 @@ const preferenceKey = 'site-comments:phone-preset';
 const sessionPrefix = 'site-comments:phone-tab:';
 const transitions = new Map<number, Promise<PhoneViewState>>();
 const detaching = new Set<number>();
-const restoreDesktop = new Set<number>();
+const desktopRestorePrefix = 'site-comments:desktop-restore:';
 const reloadWatch = new Map<number, ReturnType<typeof setTimeout>>();
 const reloadStartTimeout = 3_000;
+
+class AttachmentTimeout extends Error {}
 let phoneViewReady = Promise.resolve();
 
 function command<T>(tabId: number, method: string, params?: object): Promise<T> {
@@ -72,7 +74,7 @@ async function ownsAttachment(tabId: number): Promise<boolean> {
     await Promise.race([
       command(tabId, 'Page.getLayoutMetrics'),
       new Promise<never>((_, reject) => {
-        timeout = setTimeout(() => reject(new Error('Checking the debugger attachment timed out.')), 2_000);
+        timeout = setTimeout(() => reject(new AttachmentTimeout('Checking the debugger attachment timed out.')), 2_000);
       }),
     ]);
     return true;
@@ -126,13 +128,15 @@ function reloadPage(tabId: number): void {
   const release = () => {
     if (reloadWatch.get(tabId) !== watch) return;
     clearReloadWatch(tabId);
-    restoreDesktop.delete(tabId);
     void chrome.tabs.sendMessage(tabId, { type: 'site-comments:phone-reload-failed' }, { frameId: 0 }).catch(() => {});
   };
   // tabs.reload can succeed even if the user stays on a beforeunload prompt.
   const watch = setTimeout(release, reloadStartTimeout);
   reloadWatch.set(tabId, watch);
-  void chrome.tabs.reload(tabId).catch(release);
+  void chrome.tabs.reload(tabId).catch(() => {
+    void chrome.storage.session.remove(desktopRestorePrefix + tabId).catch(() => {});
+    release();
+  });
 }
 
 async function desktopPage(tabId: number, closeOverlay: boolean): Promise<void> {
@@ -144,7 +148,8 @@ async function desktopPage(tabId: number, closeOverlay: boolean): Promise<void> 
   }, { frameId: 0 }).catch(() => false);
   if (keepPage === true) return;
 
-  if (!closeOverlay) restoreDesktop.add(tabId);
+  if (closeOverlay) await chrome.storage.session.remove(desktopRestorePrefix + tabId);
+  else await chrome.storage.session.set({ [desktopRestorePrefix + tabId]: true });
   reloadPage(tabId);
 }
 
@@ -246,7 +251,7 @@ export function registerPhoneView(ensureOverlay: (tabId: number) => Promise<void
             await stop(tabId, message.closeOverlay === true);
           } else if (message.closeOverlay === true) {
             clearReloadWatch(tabId);
-            restoreDesktop.delete(tabId);
+            await chrome.storage.session.remove(desktopRestorePrefix + tabId);
             return { ...await savedState(tabId), closeOverlay: true };
           }
         } else if (
@@ -266,10 +271,15 @@ export function registerPhoneView(ensureOverlay: (tabId: number) => Promise<void
         if (transitions.get(tabId) === next) transitions.delete(tabId);
       }
     };
-    void run().then(respond, async () => {
+    void run().then(respond, async (error: unknown) => {
       const session = await readSession(tabId).catch(() => undefined);
       const state = await savedState(tabId, session).catch((): PhoneViewState => ({ preset: 'iphone' }));
-      respond({ ...state, error: 'Could not change Phone view. Check whether DevTools is open and try again.' });
+      respond({
+        ...state,
+        error: error instanceof AttachmentTimeout
+          ? 'Chrome is busy. Try again in a moment.'
+          : 'Could not change Phone view. Check whether DevTools is open and try again.',
+      });
     });
     return true;
   });
@@ -287,7 +297,10 @@ export function registerPhoneView(ensureOverlay: (tabId: number) => Promise<void
     if (change.status !== 'complete') return;
     void (async () => {
       await ready;
-      if (restoreDesktop.delete(tabId) || await readSession(tabId)) {
+      const desktopKey = desktopRestorePrefix + tabId;
+      const restore = (await chrome.storage.session.get(desktopKey))[desktopKey] === true;
+      if (restore) await chrome.storage.session.remove(desktopKey);
+      if (restore || await readSession(tabId)) {
         // activeTab still applies after same-origin navigation. A different
         // origin needs the user to click the extension action again.
         await ensureOverlay(tabId);
@@ -298,7 +311,7 @@ export function registerPhoneView(ensureOverlay: (tabId: number) => Promise<void
   chrome.tabs.onRemoved.addListener(tabId => {
     void forgetSession(tabId).catch(() => {});
     clearReloadWatch(tabId);
-    restoreDesktop.delete(tabId);
+    void chrome.storage.session.remove(desktopRestorePrefix + tabId).catch(() => {});
   });
 
   chrome.tabs.onAttached.addListener((tabId, { newWindowId }) => {
