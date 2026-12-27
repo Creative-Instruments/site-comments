@@ -221,8 +221,8 @@ Executable script: `.claude/skills/verify-site-comments/scripts/verify-site-comm
 | `open --run-id <id> [--path /review.html \| --url <loopback-url> \| --restricted-page] [--page-name <name> \| --page <id>] [--width <w> --height <h>]` | Open a local fixture or Chrome's built-in version page. Use `--page` to navigate an existing tab. |
 | `tabs --run-id <id>` | List all open browser and extension tabs |
 | `toggle --run-id <id> [--page <id>]` | Toggle comment mode on/off for the tab via the extension service worker |
-| `click-target --run-id <id> --selector <css> [--x <n> --y <n>] [--alt] [--page <id>]` | Click a page element, optionally while holding Option (Alt) |
-| `click --run-id <id> --role <role> --name <name> [--exact] [--wait-new-tab] [--confirm accept\|dismiss] [--page <id>]` | Click a UI control by ARIA role and accessible name |
+| `click-target --run-id <id> --selector <css> [--x <n> --y <n>] [--alt] [--tap] [--page <id>]` | Click a page element, optionally while holding Option (Alt) |
+| `click --run-id <id> --role <role> --name <name> [--exact] [--wait-new-tab] [--tap] [--confirm accept\|dismiss] [--page <id>]` | Click a UI control by ARIA role and accessible name |
 | `click-concurrent --run-id <id> --pages <id1,id2> --role button --name Save --exact` | Click the same button simultaneously across two tabs |
 | `select --run-id <id> --role combobox --name <name> [--exact] (--label <text> \| --value <val>) [--page <id>]` | Select an option from a combobox/select control by visible label or value |
 | `fill --run-id <id> --role textbox --name <name> --value <text> [--exact] [--mode fill\|type] [--page <id>]` | Fill or sequentially type into a textbox |
@@ -256,5 +256,6 @@ See [features/README.md](features/README.md) for the index and per-feature verif
 - [Editing and deleting a comment](features/edit-delete-comment.md)
 - [Pins coming back and following the page](features/pin-persistence-and-tracking.md)
 - [Screenshots](features/screenshots.md)
+- [Phone view](features/phone-view.md)
 - [List and export page](features/list-and-export.md)
 - [Collections](features/collections.md)

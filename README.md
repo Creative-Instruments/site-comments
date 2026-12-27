@@ -47,6 +47,16 @@ Follow the same Chrome installation steps and select the generated `dist/` folde
 
 ![Reopening a saved pin and seeing its screenshot and the Retake screenshot button](docs/images/saved-screenshot.png)
 
+## Phone view
+
+1. Open Site Comments on a website. Choose **iPhone** or **Android** in the **Phone preset** menu and click **Phone view**. Chrome applies the phone's screen size, pixel density, user agent, and touch settings. The page reloads so sites can send their mobile version. Site Comments remembers the last preset.
+2. Place pins and save as usual. New comments show their screen size in the editor, list, and exports. Enlarge the Chrome window if the toolbar says the preview is clipped.
+3. Click **Desktop view** or **Cancel** in Chrome's debugging bar to return to desktop. If you have a draft, Site Comments keeps the page and your text open. Reload when you're ready to fetch the desktop page. After following a link to a different site in Phone view, click the Site Comments toolbar icon to start commenting there.
+
+Chrome uses its debugger permission to apply these phone settings and capture the right part of the preview. Installing or updating to version 0.4.0 adds that permission. Chrome describes it as **Access the page debugger backend** and **Read and change all your data on all websites**. Site Comments uses it only while Phone view is active in a tab, and Chrome shows a debugging bar while it is attached. Everything stays in your browser.
+
+The preview uses Chrome's rendering engine. If you use Chrome DevTools device mode instead, set the device preview zoom to **100%** for aligned screenshots.
+
 ## Collections
 
 Use collections when you want one numbered list of notes and screenshots gathered across different websites, such as design inspiration or cross-site comparisons.
@@ -71,7 +81,7 @@ Use collections when you want one numbered list of notes and screenshots gathere
 
 ## Privacy
 
-Site Comments keeps comments, page addresses, and screenshots in the current Chrome profile. There’s no account or server. Copying or saving comments creates a separate copy you can share. Screenshots can contain anything visible near the pin, so check them before sharing.
+Site Comments keeps comments, page addresses, and screenshots in the current Chrome profile. There’s no account or server. Copying or saving comments creates a separate copy you can share. Screenshots can contain anything visible near the pin, so check them before sharing. Phone view uses Chrome’s debugger permission for local device settings and screenshot capture in the tab you select.
 
 ## Development
 

@@ -1,3 +1,4 @@
+import { viewportLabel } from '../screen';
 import {
   clearAll,
   clearSite,
@@ -173,6 +174,9 @@ function populateCard(card: HTMLElement, comment: Comment, screenshotChanged: bo
   time.dateTime = comment.createdAt;
   time.textContent = formatTime.format(new Date(comment.createdAt));
   numberHeading.textContent = `#${comment.number}`;
+  const widthLabel = header.querySelector<HTMLElement>('.viewport-label')!;
+  widthLabel.textContent = viewportLabel(comment.viewportWidth, comment.phonePreset) ?? '';
+  widthLabel.hidden = !widthLabel.textContent;
   const existingLabel = header.querySelector<HTMLAnchorElement>('.collection-label');
   const collection = mode === 'site' && comment.collectionId ? collectionsById.get(comment.collectionId) : undefined;
   if (collection) {

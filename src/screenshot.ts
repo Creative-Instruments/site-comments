@@ -36,6 +36,15 @@ export interface CaptureGeometry {
   clickPoint: CssPoint;
   viewport: Size;
   devicePixelRatio: number;
+  visualViewport?: {
+    left: number;
+    top: number;
+    pageLeft: number;
+    pageTop: number;
+    width: number;
+    height: number;
+    scale: number;
+  };
 }
 
 export type CaptureFailureReason = 'offscreen' | 'hidden' | 'other';
@@ -234,16 +243,15 @@ async function encodeCanvas(canvas: OffscreenCanvas, quality = SCREENSHOT_QUALIT
 
 export async function cropImageDataUrl(
   dataUrl: string,
-  input: Omit<CropInput, 'imageSize'>,
+  input?: Omit<CropInput, 'imageSize'>,
 ): Promise<string> {
   const response = await fetch(dataUrl);
   const sourceBlob = await response.blob();
   const bitmap = await createImageBitmap(sourceBlob);
   try {
-    const crop = computeCropRect({
-      ...input,
-      imageSize: { width: bitmap.width, height: bitmap.height },
-    });
+    const crop = input
+      ? computeCropRect({ ...input, imageSize: { width: bitmap.width, height: bitmap.height } })
+      : { x: 0, y: 0, width: bitmap.width, height: bitmap.height };
     const canvas = new OffscreenCanvas(crop.width, crop.height);
     const context = canvas.getContext('2d');
     if (!context) throw new Error('Could not draw the screenshot.');

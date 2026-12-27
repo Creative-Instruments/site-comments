@@ -292,8 +292,9 @@ test('re-measures geometry at capture time when the page scrolls while waiting i
   await textarea.fill('Captured after scrolling');
   await page.getByRole('button', { name: 'Save', exact: true }).click();
   await expect(textarea).toHaveAttribute('readonly', '');
-  const usePage = page.getByRole('button', { name: 'Use the page', exact: true });
+  const usePage = page.getByRole('button', { name: 'Use the page', exact: true, includeHidden: true });
   await expect(usePage).toBeDisabled();
+  await expect(usePage).toBeHidden();
   // Let the content script finish its paint wait and enter the service worker capture queue.
   await page.evaluate(() => new Promise<void>((resolve) => {
     requestAnimationFrame(() => requestAnimationFrame(() => requestAnimationFrame(() => resolve())));

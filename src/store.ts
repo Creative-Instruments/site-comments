@@ -1,3 +1,5 @@
+import { isPhonePreset, type PhonePreset } from './screen';
+
 export interface Anchor {
   selector: string;
   hash?: string;
@@ -26,11 +28,13 @@ export interface Comment {
   updatedAt: string;
   done: boolean;
   collectionId?: string;
+  viewportWidth?: number;
+  phonePreset?: PhonePreset;
 }
 
 type StoredComment = Omit<Comment, 'hasScreenshot'>;
 
-export type NewComment = Pick<Comment, 'pageUrl' | 'pageTitle' | 'text' | 'anchor'>;
+export type NewComment = Pick<Comment, 'pageUrl' | 'pageTitle' | 'text' | 'anchor' | 'viewportWidth' | 'phonePreset'>;
 export type CommentUpdate = Partial<Pick<Comment, 'text' | 'done'>>;
 
 const prefix = 'site-comments:comment:';
@@ -395,6 +399,7 @@ async function applyWrite(write: Write): Promise<WriteResult> {
       }
 
       const time = new Date().toISOString();
+      const { viewportWidth, phonePreset } = write.input;
       const comment: StoredComment = {
         pageTitle: write.input.pageTitle,
         anchor: write.input.anchor,
@@ -406,6 +411,8 @@ async function applyWrite(write: Write): Promise<WriteResult> {
         updatedAt: time,
         done: false,
         ...(collectionId ? { collectionId } : {}),
+        ...(viewportWidth !== undefined && Number.isInteger(viewportWidth) && viewportWidth > 0 ? { viewportWidth } : {}),
+        ...(isPhonePreset(phonePreset) ? { phonePreset } : {}),
       };
       // Persist the pin and next number in the same storage operation.
       await storage.set({ [prefix + comment.id]: comment, [counterKey]: number + 1 });

@@ -12,6 +12,7 @@ import type {
   MeasureCaptureMessage,
   MeasureCaptureResponse,
 } from './screenshot';
+import { capturePhoneView, registerPhoneView } from './phone-view';
 import { getActiveCollectionId, registerStore, setScreenshot, siteKey } from './store';
 import { isRestrictedInjectionError, isRestrictedPage } from './toolbar';
 
@@ -33,12 +34,20 @@ export function runInCaptureQueue<T>(task: () => Promise<T>): Promise<T> {
   return captureQueue(task);
 }
 
-export async function toggleCommentMode(tabId: number, documentId?: string): Promise<void> {
+async function injectOverlay(tabId: number, documentId?: string): Promise<void> {
   await chrome.scripting.executeScript({
     target: documentId ? { tabId, documentIds: [documentId] } : { tabId },
     files: ['content.js'],
   });
 }
+
+registerPhoneView(async tabId => {
+  const [page] = await chrome.scripting.executeScript({
+    target: { tabId },
+    func: () => document.contentType !== 'application/pdf',
+  });
+  if (page?.result) await injectOverlay(tabId, page.documentId);
+});
 
 function openList(options?: { site?: string; collection?: string }): Promise<chrome.tabs.Tab> {
   const url = new URL(chrome.runtime.getURL('list.html'));
@@ -62,7 +71,10 @@ export async function activateToolbar({ id, url, status }: Pick<chrome.tabs.Tab,
     });
     if (!page) return;
     if (page.result !== true) {
-      await toggleCommentMode(id, page.documentId);
+      const toggled = await chrome.tabs.sendMessage(id, { type: 'site-comments:toggle-overlay' }, {
+        documentId: page.documentId,
+      }).catch(() => false);
+      if (!toggled) await injectOverlay(id, page.documentId);
       return;
     }
   } catch (error) {
@@ -113,19 +125,15 @@ async function captureAndStoreScreenshot(
       throw new CaptureError(measurement.reason, measurement.error);
     }
 
-    const dataUrl = await captureTab(windowId);
+    const phoneCrop = await capturePhoneView(tabId, measurement);
+    const dataUrl = phoneCrop ?? await captureTab(windowId);
     if (!dataUrl) {
       throw new CaptureError('other', 'No screenshot data was returned.');
     }
 
     return {
       rawDataUrl: dataUrl,
-      geometry: {
-        elementRect: measurement.elementRect,
-        clickPoint: measurement.clickPoint,
-        viewport: measurement.viewport,
-        devicePixelRatio: measurement.devicePixelRatio,
-      },
+      geometry: phoneCrop ? undefined : measurement,
     };
   });
 

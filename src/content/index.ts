@@ -7,7 +7,6 @@ import type {
   CaptureGeometry,
   CaptureScreenshotMessage,
   CaptureScreenshotResponse,
-  MeasureCaptureMessage,
   MeasureCaptureResponse,
 } from '../screenshot';
 import {
@@ -23,6 +22,8 @@ import {
   update,
 } from '../store';
 import type { Anchor, Collection, Comment, NewComment } from '../store';
+import { isPhonePreset, phones } from '../screen';
+import type { PhoneViewResponse, PhoneViewState } from '../screen';
 import { createAnchor, findAnchorElement, resolveAnchor } from './anchor';
 import { CommentEditor } from './editor';
 import styles from './styles.css';
@@ -61,6 +62,14 @@ class CommentMode {
   private readonly cursor = new CSSStyleSheet();
   private readonly abort = new AbortController();
   private readonly status = document.createElement('span');
+  private readonly bar = document.createElement('div');
+  private readonly phoneButton = button('Phone view');
+  private readonly presetSelect = document.createElement('select');
+  private readonly phoneNotice = document.createElement('span');
+  private readonly fitNotice = document.createElement('span');
+  private phoneState: PhoneViewState = { preset: 'iphone' };
+  private phoneBusy = true;
+  private reloading = false;
   private readonly usePage = button('Use the page');
   private readonly collectionSelect = document.createElement('select');
   private readonly newCollectionForm = document.createElement('form');
@@ -123,6 +132,7 @@ class CommentMode {
       display: 'block',
       'pointer-events': 'none',
       'z-index': '2147483647',
+      '-webkit-tap-highlight-color': 'transparent',
     })) {
       this.host.style.setProperty(name, value, 'important');
     }
@@ -131,7 +141,7 @@ class CommentMode {
     sheet.replaceSync(styles);
     this.shadow.adoptedStyleSheets = [sheet];
 
-    const bar = document.createElement('div');
+    const bar = this.bar;
     bar.className = 'bar';
     bar.setAttribute('role', 'toolbar');
     bar.setAttribute('aria-label', 'Site Comments');
@@ -174,15 +184,32 @@ class CommentMode {
 
     const done = button('Done');
     done.className = 'primary';
-    done.addEventListener('click', onDone);
+    done.addEventListener('click', () => void this.finish());
     const open = button('Open list');
     open.addEventListener('click', () => void this.openList());
     this.status.className = 'status';
     this.status.setAttribute('role', 'status');
     const actions = document.createElement('div');
     actions.className = 'bar-actions';
-    actions.append(this.usePage, open, done);
-    bar.append(title, mode, this.collectionSelect, this.newCollectionForm, actions, this.status);
+    actions.append(this.usePage, this.phoneButton, this.presetSelect, open, done);
+    this.phoneButton.addEventListener('click', () => {
+      void this.changePhoneView(this.phoneState.active ? 'desktop' : 'phone');
+    });
+    this.presetSelect.setAttribute('aria-label', 'Phone preset');
+    for (const [value, preset] of Object.entries(phones)) {
+      const option = document.createElement('option');
+      option.value = value;
+      option.textContent = preset.name;
+      this.presetSelect.append(option);
+    }
+    this.presetSelect.addEventListener('change', () => {
+      void this.changePhoneView(this.phoneState.active ? 'phone' : 'preset');
+    });
+    this.phoneNotice.className = this.fitNotice.className = 'status';
+    this.phoneNotice.setAttribute('role', 'status');
+    this.fitNotice.setAttribute('role', 'status');
+    bar.append(title, mode, this.collectionSelect, this.newCollectionForm, actions, this.status, this.phoneNotice, this.fitNotice);
+    this.renderPhoneState();
 
     this.draftPin.className = 'pin draft';
     this.draftPin.hidden = true;
@@ -202,6 +229,9 @@ class CommentMode {
     for (const type of [...ALT_CLICK_EVENTS, 'auxclick', 'dblclick', 'contextmenu', 'submit']) {
       window.addEventListener(type, this.interceptPointer, capture);
       this.shadow.addEventListener(type, (event) => event.stopPropagation());
+    }
+    for (const type of ['touchstart', 'touchend']) {
+      window.addEventListener(type, this.interceptTouch, { ...capture, passive: true });
     }
     for (const type of ['keydown', 'keyup', 'keypress'] as const) {
       window.addEventListener(type, this.onKey, capture);
@@ -225,6 +255,7 @@ class CommentMode {
     this.unsubscribe = subscribe(() => void this.refresh());
     this.contextCheck = window.setInterval(() => this.checkContext(), 1_000);
     void this.refresh();
+    void this.changePhoneView('state');
   }
 
   stop(): void {
@@ -257,25 +288,113 @@ class CommentMode {
     return false;
   }
 
-  private readonly onMessage = (
-    message: unknown,
-    sender: chrome.runtime.MessageSender,
-    sendResponse: (response: MeasureCaptureResponse) => void,
-  ): boolean | undefined => {
-    if (
-      sender.id !== this.runtime?.id ||
-      !message ||
-      typeof message !== 'object' ||
-      (message as Partial<MeasureCaptureMessage>).type !== MEASURE_CAPTURE_MESSAGE
-    ) {
+  private hasUnsavedWork(): boolean {
+    if (this.busy || this.collectionBusy) return true;
+    if (!this.newCollectionForm.hidden && this.newCollectionInput.value.trim()) return true;
+    if (!this.selection) return false;
+    return 'draft' in this.selection
+      ? this.editor.text.value.trim() !== ''
+      : this.editor.text.value !== this.selection.pin.comment.text;
+  }
+
+  private renderPhoneState(): void {
+    const { active, preset, enlarge } = this.phoneState;
+    this.phoneButton.hidden = this.presetSelect.hidden = !/^https?:$/.test(location.protocol);
+    this.phoneButton.textContent = active ? 'Desktop view' : 'Phone view';
+    this.phoneButton.disabled = this.presetSelect.disabled = this.phoneBusy || this.capturing || this.reloading;
+    this.presetSelect.value = preset;
+    this.fitNotice.textContent = active && enlarge ? 'Enlarge the Chrome window to see the full phone view.' : '';
+  }
+
+  private async finish(): Promise<void> {
+    if (this.phoneBusy || this.reloading) return;
+    if (this.phoneState.active) {
+      await this.changePhoneView('desktop', true);
+    } else {
+      this.onDone();
+    }
+  }
+
+  private async changePhoneView(action: 'state' | 'phone' | 'desktop' | 'preset', closeOverlay = false): Promise<void> {
+    if ((action !== 'state' && this.phoneBusy) || this.capturing || this.reloading) return;
+    const preset = this.presetSelect.value;
+    if (!isPhonePreset(preset)) return;
+    if (action === 'phone' && this.hasUnsavedWork()) {
+      this.phoneNotice.textContent = 'Save or cancel your draft before changing Phone view.';
+      this.renderPhoneState();
       return;
     }
-    const { commentId } = message as MeasureCaptureMessage;
-    void this.measureForCapture(commentId).then(
-      (response) => sendResponse(response),
-      () => sendResponse({ ok: false, reason: 'other', error: screenshotFailureMessage('other') }),
-    );
-    return true;
+    if (action !== 'state') this.phoneNotice.textContent = '';
+    this.phoneBusy = true;
+    if (action === 'phone') {
+      this.editor.setBusy(true);
+      this.setCollectionControlsDisabled(true);
+    }
+    this.renderPhoneState();
+    try {
+      const response = await this.runtime.sendMessage({
+        type: 'site-comments:phone-view', action, preset, closeOverlay,
+        viewport: { width: innerWidth, height: innerHeight },
+      }) as PhoneViewResponse;
+      if (!this.abort.signal.aborted) {
+        this.phoneState = response;
+        if (response.error) this.phoneNotice.textContent = response.error;
+        else if (action === 'phone' && response.active === preset) this.reloading = true;
+      }
+    } catch (error) {
+      if (this.checkContext(error) && action !== 'state') this.phoneNotice.textContent = 'Could not change Phone view.';
+    } finally {
+      this.phoneBusy = false;
+      if (action === 'phone' && !this.reloading) {
+        this.editor.setBusy(false);
+        this.setCollectionControlsDisabled(false);
+      }
+      this.renderPhoneState();
+    }
+  }
+
+  private readonly onMessage = (
+    message: { type?: string; commentId?: string; enlarge?: boolean; closeOverlay?: boolean } | undefined,
+    sender: chrome.runtime.MessageSender,
+    sendResponse: (response: unknown) => void,
+  ): boolean | undefined => {
+    if (sender.id !== this.runtime?.id || !message) return;
+    switch (message.type) {
+      case 'site-comments:toggle-overlay':
+        if (!this.phoneBusy) void this.finish();
+        sendResponse(true);
+        return;
+      case 'site-comments:phone-fit':
+        this.phoneState.enlarge = message.enlarge;
+        this.renderPhoneState();
+        return;
+      case 'site-comments:phone-ended': {
+        const keepPage = this.hasUnsavedWork();
+        this.phoneState = { preset: this.phoneState.preset };
+        this.reloading = !keepPage;
+        this.phoneNotice.textContent = keepPage ? 'Desktop view is on. Reload when you’re ready.' : '';
+        this.renderPhoneState();
+        sendResponse(keepPage);
+        if (!keepPage && message.closeOverlay) this.onDone();
+        return;
+      }
+      case 'site-comments:phone-reload-failed':
+        this.reloading = false;
+        this.phoneNotice.textContent = 'Reload when you’re ready.';
+        this.renderPhoneState();
+        return;
+      case MEASURE_CAPTURE_MESSAGE:
+        if (!message.commentId) return;
+        void this.measureForCapture(message.commentId).then(
+          sendResponse,
+          () => sendResponse({ ok: false, reason: 'other', error: screenshotFailureMessage('other') }),
+        );
+        return true;
+    }
+  };
+
+  private readonly interceptTouch = (event: Event): void => {
+    if (this.checkContext() && (!this.usingPage || event.target === this.host)) event.stopImmediatePropagation();
   };
 
   private readonly interceptPointer = (event: Event): void => {
@@ -299,7 +418,7 @@ class CommentMode {
     event.preventDefault();
     event.stopImmediatePropagation();
     if (event.type !== 'click' || !(event instanceof MouseEvent) || event.button !== 0 || event.detail === 0) return;
-    if (!(event.target instanceof Element) || this.busy) return;
+    if (!(event.target instanceof Element) || this.busy || this.reloading || this.phoneBusy) return;
     if (this.selection) {
       this.editor.text.focus({ preventScroll: true });
       return;
@@ -312,11 +431,14 @@ class CommentMode {
         pageUrl: this.pageUrl,
         pageTitle: document.title,
         text: '',
+        viewportWidth: this.phoneState.active ? phones[this.phoneState.active].width : innerWidth,
+        phonePreset: this.phoneState.active,
         anchor: createAnchor(event.target, { x: event.clientX, y: event.clientY }),
       },
     };
     const activeName = this.collectionName(this.activeCollectionId);
-    this.editor.open(this.nextNumber, '', false, activeName);
+    this.editor.open(this.nextNumber, '', false, activeName,
+      this.selection.draft.viewportWidth, this.selection.draft.phonePreset);
     setPinNumber(this.draftPin, this.nextNumber, activeName);
     this.layout();
     this.editor.text.focus({ preventScroll: true });
@@ -409,7 +531,7 @@ class CommentMode {
   }
 
   private setCollectionControlsDisabled(disabled: boolean): void {
-    const locked = disabled || this.capturing || this.collectionBusy;
+    const locked = disabled || this.capturing || this.collectionBusy || this.reloading;
     this.collectionSelect.disabled = locked;
     this.newCollectionInput.disabled = locked;
     this.newCollectionCreate.disabled = locked;
@@ -572,6 +694,8 @@ class CommentMode {
       pin.comment.text,
       true,
       this.collectionName(pin.comment.collectionId),
+      pin.comment.viewportWidth,
+      pin.comment.phonePreset,
     );
     if (pin.comment.hasScreenshot) {
       this.editor.setScreenshotLoading();
@@ -658,11 +782,20 @@ class CommentMode {
       return null;
     }
     const { left, top, width, height } = pin.element.getBoundingClientRect();
+    const visual = window.visualViewport;
+    if (this.phoneState.active && visual && (
+      point.x < visual.offsetLeft || point.x > visual.offsetLeft + visual.width ||
+      point.y < visual.offsetTop || point.y > visual.offsetTop + visual.height
+    )) return null;
     return {
       elementRect: { left, top, width, height },
       clickPoint: { x: point.x, y: point.y },
       viewport: { width: innerWidth, height: innerHeight },
       devicePixelRatio: window.devicePixelRatio || 1,
+      visualViewport: visual ? {
+        left: visual.offsetLeft, top: visual.offsetTop, pageLeft: visual.pageLeft, pageTop: visual.pageTop,
+        width: visual.width, height: visual.height, scale: visual.scale,
+      } : undefined,
     };
   }
 
@@ -729,6 +862,8 @@ class CommentMode {
 
   private setCapturing(capturing: boolean): void {
     this.capturing = capturing;
+    this.bar.classList.toggle('capturing', capturing);
+    this.renderPhoneState();
     this.usePage.disabled = capturing;
     this.setCollectionControlsDisabled(capturing);
     this.editor.setCapturing(capturing);
@@ -741,7 +876,9 @@ class CommentMode {
     this.editor.setBusy(true);
     try {
       if ('draft' in selected) {
-        const saved = await add({ ...selected.draft, text });
+        const phonePreset = this.phoneState.active;
+        const viewportWidth = phonePreset ? phones[phonePreset].width : innerWidth;
+        const saved = await add({ ...selected.draft, text, viewportWidth, phonePreset });
         if (this.abort.signal.aborted || this.selection !== selected) return;
         if (saved.pageUrl !== this.pageUrl) {
           this.busy = false;
@@ -761,6 +898,7 @@ class CommentMode {
         const savedSelection: Selection = { pin };
         this.selection = savedSelection;
         this.editor.setSaved(saved.number, this.collectionName(saved.collectionId));
+        this.editor.setViewport(saved.viewportWidth, saved.phonePreset);
         this.layout();
 
         const capture = await this.captureForPin(pin);
@@ -951,12 +1089,13 @@ class CommentMode {
   }
 }
 
-// Re-injection from the toolbar toggles the instance in this tab's isolated world.
+// Reloads and toolbar clicks can arrive together. Only create one overlay per document.
 const scope = globalThis as typeof globalThis & { siteCommentsMode?: CommentMode };
 function stop(): void {
   scope.siteCommentsMode?.stop();
   delete scope.siteCommentsMode;
 }
-const turnOff = scope.siteCommentsMode?.hasExtensionContext();
-stop();
-if (!turnOff) scope.siteCommentsMode = new CommentMode(stop);
+if (!scope.siteCommentsMode?.hasExtensionContext()) {
+  stop();
+  scope.siteCommentsMode = new CommentMode(stop);
+}

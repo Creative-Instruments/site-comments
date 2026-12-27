@@ -13,7 +13,7 @@
   direction: ltr;
 }
 
-* { box-sizing: border-box; }
+* { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
 [hidden] { display: none !important; }
 
 button, input, select, textarea { font: inherit; border-radius: 0; }
@@ -58,9 +58,11 @@ button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-
   justify-content: center;
   flex-wrap: wrap;
   gap: 8px;
+  align-items: center;
 }
 .bar .status:empty { display: none; }
 .bar .status { white-space: normal; }
+.bar.capturing { visibility: hidden; }
 
 .bar button { border-color: var(--paper); }
 .bar button:focus-visible { outline-color: var(--lime); box-shadow: none; }
@@ -219,6 +221,13 @@ button:disabled {
   font-weight: 700;
   margin-bottom: 6px;
   overflow-wrap: anywhere;
+}
+
+.editor .viewport-label {
+  display: block;
+  margin: -4px 0 6px;
+  color: var(--plum);
+  font-size: 12px;
 }
 
 .editor textarea {

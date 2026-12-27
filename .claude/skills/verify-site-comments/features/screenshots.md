@@ -1,10 +1,10 @@
 # Screenshots
 
-Saving a new comment captures the visible tab, crops around the pinned element at the screen's pixel density with the pin visible and the comment box hidden, stores the image under `site-comments:shot:<id>` in `chrome.storage.local`, and displays it as a thumbnail inside the comment editor when reopening the pin. Editing a saved comment offers **Retake screenshot** to replace the stored image, and capture failures keep the saved comment with an actionable note.
+Saving a new comment captures the visible tab, crops around the pinned element at the screen's pixel density with the pin visible and the comment box and toolbar hidden, stores the image under `site-comments:shot:<id>` in `chrome.storage.local`, and displays it as a thumbnail inside the comment editor when reopening the pin. Editing a saved comment offers **Retake screenshot** to replace the stored image, and capture failures keep the saved comment with an actionable note.
 
 ## Sub-features
 
-- `shot-capture-on-save` captures and crops the clicked section when saving a new comment, keeping the pin visible and hiding the editor box during capture.
+- `shot-capture-on-save` captures and crops the clicked section when saving a new comment, keeping the pin visible and hiding the editor box and toolbar during capture.
 - `shot-storage-record` stores the encoded WebP (or JPEG fallback) image under `site-comments:shot:<id>` and reports `hasScreenshot: true` when reading the comment.
 - `shot-editor-thumbnail` loads and displays the saved thumbnail (`Screenshot for comment N`) and **Retake screenshot** button when reopening a saved pin at desktop and phone widths.
 - `shot-retake` recaptures the visible section from the open editor and replaces the stored image while keeping unsaved text in the editor. Click **Save** to commit the text.

@@ -1,0 +1,269 @@
+import { chromium, expect, test as base } from '@playwright/test';
+import type { BrowserContext, Locator, Page, Worker } from '@playwright/test';
+import { execFile } from 'node:child_process';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { createServer } from 'node:http';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { promisify } from 'node:util';
+
+function readClipboard(page: Page): Promise<Record<string, string>> {
+  return page.evaluate(async () => {
+    const [item] = await navigator.clipboard.read();
+    const entries = await Promise.all(item.types.map(async type => [type, await (await item.getType(type)).text()]));
+    return Object.fromEntries(entries);
+  });
+}
+
+async function clickChromeAction(context: BrowserContext, worker: Worker, page: Page): Promise<void> {
+  await page.bringToFront();
+  await expect.poll(() => worker.evaluate(async () => {
+    const [tab] = await chrome.tabs.query({ active: true, lastFocusedWindow: true });
+    return tab?.status;
+  })).toBe('complete');
+  const browser = await context.browser()!.newBrowserCDPSession();
+  try {
+    const { targetInfos } = await browser.send('Target.getTargets', { filter: [{ type: 'tab' }] }) as {
+      targetInfos: { targetId: string; url: string }[];
+    };
+    const target = targetInfos.find(info => info.url === page.url());
+    if (!target) throw Error('Phone fixture browser tab not found.');
+    await browser.send('Extensions.triggerAction', { id: new URL(worker.url()).host, targetId: target.targetId });
+  } finally {
+    await browser.detach();
+  }
+}
+
+async function extensionAttached(worker: Worker, tabId: number): Promise<boolean> {
+  return worker.evaluate(async id => {
+    try {
+      await chrome.debugger.sendCommand({ tabId: id }, 'Page.getLayoutMetrics');
+      return true;
+    } catch (error) {
+      if (error instanceof Error && error.message.includes('not attached')) return false;
+      throw error;
+    }
+  }, tabId);
+}
+
+const test = base.extend<{ setupPhone: () => Promise<{ page: Page; worker: Worker; tabId: number }> }>({
+  setupPhone: async ({}, use) => {
+    const folder = await mkdtemp(join(tmpdir(), 'site-comments-phone-'));
+    const dist = join(folder, 'dist');
+    const fixture = await readFile(new URL('../pages/phone.html', import.meta.url), 'utf8');
+    const server = createServer((request, response) => {
+      if (!request.url?.startsWith('/phone.html')) {
+        response.writeHead(204).end();
+        return;
+      }
+      const mobile = request.headers['user-agent']?.includes('Mobile');
+      const address = server.address();
+      const port = typeof address === 'object' ? address?.port : undefined;
+      const html = fixture.replace('SERVER_LAYOUT', mobile ? 'Mobile page from server' : 'Desktop page from server')
+        .replace('OTHER_SITE', `http://localhost:${port}/phone.html`);
+      response.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' }).end(html);
+    });
+    try {
+      await promisify(execFile)(process.execPath, ['scripts/build.mjs', '--test', dist]);
+      // Keep the test overlay inspectable but require the real toolbar grant.
+      const manifestPath = join(dist, 'manifest.json');
+      const manifest = JSON.parse(await readFile(manifestPath, 'utf8'));
+      delete manifest.host_permissions;
+      await writeFile(manifestPath, JSON.stringify(manifest));
+      await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
+      const address = server.address();
+      if (!address || typeof address === 'string') throw Error('Fixture server did not start.');
+      const context = await chromium.launchPersistentContext(join(folder, 'profile'), {
+        channel: 'chromium',
+        headless: true,
+        viewport: null,
+        args: [`--disable-extensions-except=${dist}`, `--load-extension=${dist}`, '--window-size=1150,1050',
+          '--enable-unsafe-extension-debugging'],
+      });
+      const worker = context.serviceWorkers()[0] ?? await context.waitForEvent('serviceworker');
+      try {
+        await use(async () => {
+          const page = await context.newPage();
+          await page.goto(`http://127.0.0.1:${address.port}/phone.html`);
+          await clickChromeAction(context, worker, page);
+          await expect(page.getByRole('button', { name: 'Phone view', exact: true })).toBeEnabled();
+          const tabId = await worker.evaluate(async url => {
+            const tab = (await chrome.tabs.query({})).find(tab => tab.url === url);
+            if (tab?.id === undefined) throw Error('Phone fixture tab not found.');
+            return tab.id;
+          }, page.url());
+          return { page, worker, tabId };
+        });
+      } finally {
+        await context.close();
+      }
+    } finally {
+      server.close();
+      await rm(folder, { recursive: true, force: true });
+    }
+  },
+});
+
+async function phoneTouch(worker: Worker, tabId: number, type: string, points: { x: number; y: number }[]): Promise<void> {
+  await worker.evaluate(({ tabId, type, points }) => chrome.debugger.sendCommand(
+    { tabId }, 'Input.dispatchTouchEvent', { type, touchPoints: points },
+  ), { tabId, type, points });
+}
+
+async function tap(worker: Worker, tabId: number, locator: Locator, position?: { x: number; y: number }): Promise<void> {
+  await expect(locator).toBeVisible();
+  const box = await locator.boundingBox();
+  if (!box) throw Error('Cannot tap a control outside the viewport.');
+  await phoneTouch(worker, tabId, 'touchStart', [{
+    x: box.x + (position?.x ?? box.width / 2),
+    y: box.y + (position?.y ?? box.height / 2),
+  }]);
+  await phoneTouch(worker, tabId, 'touchEnd', []);
+}
+
+async function inspectShot(page: Page, dataUrl: string) {
+  return page.evaluate(async data => {
+    const bitmap = await createImageBitmap(await (await fetch(data)).blob());
+    const canvas = new OffscreenCanvas(bitmap.width, bitmap.height);
+    const ctx = canvas.getContext('2d')!;
+    ctx.drawImage(bitmap, 0, 0);
+    const image = ctx.getImageData(0, 0, bitmap.width, bitmap.height);
+    const near = (r: number, g: number, b: number, a: number, c: number, d: number) =>
+      Math.abs(r-a) <= 24 && Math.abs(g-c) <= 24 && Math.abs(b-d) <= 24;
+    let green = 0;
+    let purple = 0;
+    let purpleAtTop = 0;
+    for (let i = 0; i < image.data.length; i += 4) {
+      const [r, g, b] = image.data.subarray(i, i + 3);
+      if (near(r, g, b, 25, 169, 116)) green++;
+      if (near(r, g, b, 36, 13, 104)) {
+        purple++;
+        if (i / 4 / image.width < 100) purpleAtTop++;
+      }
+    }
+    bitmap.close();
+    return { width: image.width, height: image.height, green, purple, purpleAtTop };
+  }, dataUrl);
+}
+
+test('renders mobile HTML, saves a DPR 3 pin crop, and exports its width and preset', async ({ setupPhone }, testInfo) => {
+  const { page, worker, tabId } = await setupPhone();
+  const role = (name: string) => page.getByRole('button', { name, exact: true });
+  await page.screenshot({ path: testInfo.outputPath('desktop-toolbar.png') });
+  await role('Phone view').click();
+  await expect(page.getByRole('heading', { name: 'Mobile page from server' })).toBeVisible();
+  await expect(role('Desktop view')).toBeEnabled();
+  expect(await page.evaluate(() => ({ width: innerWidth, density: devicePixelRatio, touch: navigator.maxTouchPoints })))
+    .toEqual({ width: 393, density: 3, touch: 1 });
+
+  await tap(worker, tabId, page.locator('#target'), { x: 155, y: 110 });
+  const editor = page.getByRole('textbox', { name: 'Comment 1', exact: true });
+  await editor.fill('Review the mobile color block.');
+  await expect(page.getByText('Phone · 393 px · iPhone', { exact: true })).toBeVisible();
+  expect(await page.evaluate(() => (window as unknown as { pageTouches: unknown }).pageTouches))
+    .toEqual({ touchstart: 0, touchend: 0 });
+  await page.screenshot({ path: testInfo.outputPath('phone-editor.png') });
+  await tap(worker, tabId, role('Save'));
+  await expect(editor).toBeHidden();
+  const shot = await worker.evaluate(async () => {
+    const key = (await chrome.storage.local.getKeys()).find(key => key.startsWith('site-comments:shot:'));
+    return key ? (await chrome.storage.local.get(key))[key] as string : '';
+  });
+  expect(shot).toMatch(/^data:image\/(webp|jpeg);base64,/);
+  const pixels = await inspectShot(page, shot);
+  expect({ width: pixels.width, height: pixels.height }).toEqual({ width: 1074, height: 642 });
+  expect(pixels.green).toBeGreaterThan(pixels.width * pixels.height * .55);
+  expect(pixels.purple).toBeGreaterThan(300);
+  expect(pixels.purpleAtTop).toBeLessThan(20);
+
+  const openingList = page.context().waitForEvent('page');
+  await tap(worker, tabId, role('Open list'));
+  const list = await openingList;
+  const label = 'Phone · 393 px · iPhone';
+  await expect(list.getByText(label, { exact: true })).toBeVisible();
+  await expect(list.getByRole('img', { name: 'Screenshot for comment 1' })).toBeVisible();
+  await list.context().grantPermissions(['clipboard-read'], { origin: new URL(page.url()).origin });
+  await list.getByRole('button', { name: 'Copy as Markdown', exact: true }).click();
+  await expect(list.getByText('Markdown copied.')).toBeVisible();
+  await page.bringToFront();
+  expect((await readClipboard(page))['text/plain']).toContain(label);
+  await list.bringToFront();
+  await list.getByRole('button', { name: 'Copy with screenshots', exact: true }).click();
+  await expect(list.getByText('Copied with screenshots.')).toBeVisible();
+  await page.bringToFront();
+  expect((await readClipboard(page))['text/html']).toContain(label);
+  await list.bringToFront();
+  const download = list.waitForEvent('download');
+  await list.getByRole('button', { name: 'Save as HTML file', exact: true }).click();
+  const path = await (await download).path();
+  expect(await readFile(path!, 'utf8')).toContain(label);
+  await list.screenshot({ path: testInfo.outputPath('phone-comment-list.png') });
+  await list.close();
+
+  await tap(worker, tabId, role('Desktop view'));
+  await expect(page.getByRole('heading', { name: 'Desktop page from server' })).toBeVisible();
+  await expect(role('Phone view')).toBeEnabled();
+  await expect.poll(() => extensionAttached(worker, tabId)).toBe(false);
+});
+
+test('keeps a draft when leaving Phone view and remembers the Android preset', async ({ setupPhone }) => {
+  const { page, worker, tabId } = await setupPhone();
+  const role = (name: string) => page.getByRole('button', { name, exact: true });
+  const preset = page.getByRole('combobox', { name: 'Phone preset' });
+  await preset.selectOption('android');
+  await expect(preset).toHaveValue('android');
+  await expect(role('Phone view')).toBeEnabled();
+  await role('Phone view').click();
+  await expect(role('Desktop view')).toBeEnabled();
+  await expect.poll(() => page.evaluate(() => navigator.userAgent)).toContain('Android');
+  expect(await page.evaluate(() => innerWidth)).toBe(412);
+  await tap(worker, tabId, page.locator('#target'), { x: 155, y: 110 });
+  const editor = page.getByRole('textbox', { name: 'Comment 1', exact: true });
+  await editor.fill('Keep this draft.');
+  await tap(worker, tabId, role('Desktop view'));
+  await expect(role('Phone view')).toBeEnabled();
+  await expect(editor).toHaveValue('Keep this draft.');
+  await expect(page.getByText('Desktop view is on. Reload when you’re ready.')).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Mobile page from server' })).toBeVisible();
+  await expect.poll(() => extensionAttached(worker, tabId)).toBe(false);
+  await role('Phone view').click();
+  await expect(page.getByText('Save or cancel your draft before changing Phone view.')).toBeVisible();
+  await expect(editor).toHaveValue('Keep this draft.');
+  await role('Cancel').click();
+  await page.reload();
+  await expect(page.getByRole('heading', { name: 'Desktop page from server' })).toBeVisible();
+  await clickChromeAction(page.context(), worker, page);
+  await expect(preset).toHaveValue('android');
+});
+
+test('keeps emulation across sites, waits for a new toolbar grant, and detaches on close', async ({ setupPhone }) => {
+  const { page, worker, tabId } = await setupPhone();
+  const role = (name: string) => page.getByRole('button', { name, exact: true });
+  await role('Phone view').click();
+  await expect(role('Desktop view')).toBeEnabled();
+  await phoneTouch(worker, tabId, 'touchStart', [{ x: 120, y: 560 }]);
+  for (const y of [535, 510, 475, 450]) await phoneTouch(worker, tabId, 'touchMove', [{ x: 120, y }]);
+  await phoneTouch(worker, tabId, 'touchEnd', []);
+  await expect.poll(() => page.evaluate(() => scrollY)).toBeGreaterThan(0);
+  expect(await page.evaluate(() => (window as unknown as { pageTouches: unknown }).pageTouches))
+    .toEqual({ touchstart: 0, touchend: 0 });
+  await page.reload();
+  await expect(page.getByRole('heading', { name: 'Mobile page from server' })).toBeVisible();
+  await expect(role('Desktop view')).toBeEnabled();
+  await page.evaluate(() => scrollTo(0, 0));
+  await tap(worker, tabId, role('Use the page'));
+  await tap(worker, tabId, page.getByRole('link', { name: 'Next page on this site' }));
+  await expect(page).toHaveURL(/page=next/);
+  await expect(page.getByRole('heading', { name: 'Mobile page from server' })).toBeVisible();
+  await expect(role('Desktop view')).toBeEnabled();
+  await tap(worker, tabId, role('Use the page'));
+  await tap(worker, tabId, page.getByRole('link', { name: 'Visit a different site' }));
+  await expect(page).toHaveURL(/localhost/);
+  await expect(page.getByRole('heading', { name: 'Mobile page from server' })).toBeVisible();
+  await expect(role('Desktop view')).toBeHidden();
+  await clickChromeAction(page.context(), worker, page);
+  await expect(role('Desktop view')).toBeEnabled();
+  await page.close();
+  await expect.poll(() => worker.evaluate(async id => (await chrome.debugger.getTargets()).some(target => target.tabId === id), tabId))
+    .toBe(false);
+});

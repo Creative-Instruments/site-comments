@@ -378,6 +378,7 @@ async function cmdLaunch(flags) {
       '--fingerprint', fingerprint.fingerprint,
     ];
     if (flags['allow-external']) daemonArgs.push('--allow-external');
+    if (flags['native-viewport']) daemonArgs.push('--native-viewport');
 
     const logFd = openSync(join(canonicalRunDir, 'daemon.log'), 'a');
     const child = spawn(process.execPath, daemonArgs, {
@@ -511,8 +512,17 @@ async function cmdDaemon(flags) {
       res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' }).end('Not found');
       return;
     }
-    void readFile(target).then(
-      (html) => res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' }).end(html),
+    void readFile(target, 'utf8').then(
+      (html) => {
+        if (requested === 'phone.html') {
+          const mobile = req.headers['user-agent']?.includes('Mobile');
+          const address = fixtureServer.address();
+          const port = typeof address === 'object' ? address?.port : undefined;
+          html = html.replace('SERVER_LAYOUT', mobile ? 'Mobile page from server' : 'Desktop page from server')
+            .replace('OTHER_SITE', `http://localhost:${port}/phone.html`);
+        }
+        res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' }).end(html);
+      },
       () => res.writeHead(500).end('Error reading fixture'),
     );
   });
@@ -529,11 +539,12 @@ async function cmdDaemon(flags) {
   const context = await pw.chromium.launchPersistentContext(profileDir, {
     channel: 'chromium',
     headless: true,
-    viewport: { width: 1100, height: 750 },
+    viewport: flags['native-viewport'] ? null : { width: 1100, height: 750 },
     recordVideo: { dir: videosDir, size: { width: 1100, height: 750 } },
     args: [
       `--disable-extensions-except=${distDir}`,
       `--load-extension=${distDir}`,
+      ...(flags['native-viewport'] ? ['--window-size=1150,1050'] : []),
     ],
   });
 
@@ -631,7 +642,10 @@ async function cmdDaemon(flags) {
 
   async function inspectPage(pageId, page) {
     const viewport = page.viewportSize();
-    const scroll = await page.evaluate(() => ({ x: window.scrollX, y: window.scrollY }));
+    const { scroll, documentViewport } = await page.evaluate(() => ({
+      scroll: { x: window.scrollX, y: window.scrollY },
+      documentViewport: { width: innerWidth, height: innerHeight, dpr: devicePixelRatio },
+    }));
     const toolbar = page.getByRole('toolbar', { name: 'Site Comments' });
     const toolbarVisible = await toolbar.isVisible().catch(() => false);
     const toolbarStatus = toolbarVisible
@@ -691,6 +705,7 @@ async function cmdDaemon(flags) {
       url: page.url(),
       title: await page.title(),
       viewport,
+      documentViewport,
       scroll,
       overlayPresent: (await page.locator('[data-site-comments]').count()) > 0,
       toolbarVisible,
@@ -724,6 +739,25 @@ async function cmdDaemon(flags) {
     });
     // Allow content script init/teardown & initial storage refresh to settle.
     await page.waitForTimeout(150);
+  }
+
+  async function tapPage(page, locator, position) {
+    const box = await locator.boundingBox();
+    if (!box) throw new Error('The touch target is outside the viewport.');
+    const x = box.x + (position?.x ?? box.width / 2);
+    const y = box.y + (position?.y ?? box.height / 2);
+    const activeWorker = context.serviceWorkers()[0] ?? worker;
+    await activeWorker.evaluate(async ({ x, y, url }) => {
+      const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+      if (tab?.id === undefined || tab.url !== url) throw new Error('The requested phone tab is not active.');
+      const target = { tabId: tab.id };
+      await chrome.debugger.sendCommand(target, 'Input.dispatchTouchEvent', {
+        type: 'touchStart', touchPoints: [{ x, y }],
+      });
+      await chrome.debugger.sendCommand(target, 'Input.dispatchTouchEvent', {
+        type: 'touchEnd', touchPoints: [],
+      });
+    }, { x, y, url: page.url() });
   }
 
   let shuttingDown = false;
@@ -843,7 +877,9 @@ async function cmdDaemon(flags) {
           clickOpts.position = { x: Number(body.x), y: Number(body.y) };
         }
         if (body.alt) clickOpts.modifiers = ['Alt'];
-        await page.locator(selector).click(clickOpts);
+        const locator = page.locator(selector);
+        if (body.tap) await tapPage(page, locator, clickOpts.position);
+        else await locator.click(clickOpts);
         await page.waitForTimeout(100);
         out = await inspectPage(pageId, page);
       } else if (method === 'POST' && path === '/click') {
@@ -854,12 +890,13 @@ async function cmdDaemon(flags) {
         const exact = Boolean(body.exact);
         if (!role) throw new Error('--role is required.');
         const locator = name ? page.getByRole(role, { name, exact }) : page.getByRole(role);
+        const click = () => body.tap ? tapPage(page, locator) : locator.click();
         let newPage = null;
         let confirmation;
         if (body.waitNewTab) {
           const [opened] = await Promise.all([
             context.waitForEvent('page', { timeout: 10_000 }),
-            locator.click(),
+            click(),
           ]);
           await opened.waitForLoadState('domcontentloaded');
           newPage = opened;
@@ -869,10 +906,10 @@ async function cmdDaemon(flags) {
             if (body.confirm === 'accept') await dialog.accept();
             else await dialog.dismiss();
           });
-          await Promise.all([handled, locator.click()]);
+          await Promise.all([handled, click()]);
           await page.waitForTimeout(150);
         } else {
-          await locator.click();
+          await click();
           await page.waitForTimeout(150);
         }
         const state = await inspectPage(pageId, page);
@@ -1474,6 +1511,7 @@ async function main() {
         x: flags.x !== undefined ? Number(flags.x) : undefined,
         y: flags.y !== undefined ? Number(flags.y) : undefined,
         alt: Boolean(flags.alt),
+        tap: Boolean(flags.tap),
       });
       process.stdout.write(JSON.stringify(data, null, 2) + '\n');
       return;
@@ -1485,6 +1523,7 @@ async function main() {
         name: flags.name,
         exact: Boolean(flags.exact),
         waitNewTab: Boolean(flags['wait-new-tab']),
+        tap: Boolean(flags.tap),
         confirm: flags.confirm,
       });
       process.stdout.write(JSON.stringify(data, null, 2) + '\n');
@@ -1630,12 +1669,12 @@ async function main() {
           '',
           'Commands:',
           '  preflight',
-          '  launch --run-id <id> [--allow-external]',
+          '  launch --run-id <id> [--allow-external] [--native-viewport]',
           '  doctor --run-id <id>',
           '  open --run-id <id> --path </review.html|/another.html> [--page-name <name>] [--width <w> --height <h>]',
           '  tabs --run-id <id>',
           '  toggle --run-id <id> [--page <id>]',
-          '  click-target --run-id <id> --selector <css> [--x <n> --y <n>] [--alt] [--page <id>]',
+          '  click-target --run-id <id> --selector <css> [--x <n> --y <n>] [--alt] [--tap] [--page <id>]',
           '  click --run-id <id> --role <role> --name <name> [--exact] [--wait-new-tab] [--page <id>]',
           '  click-concurrent --run-id <id> --pages <id1,id2> --role button --name Save --exact',
           '  select --run-id <id> --role combobox --name <name> [--exact] (--label <text> | --value <val>) [--page <id>]',

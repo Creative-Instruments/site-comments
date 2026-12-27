@@ -1,3 +1,4 @@
+import { viewportLabel } from '../screen';
 import { normalizePageUrl, siteKey, siteName, type Comment } from '../store';
 
 export interface PageGroup {
@@ -79,10 +80,12 @@ function renderMarkdownPage(
   const label = escapeMarkdown(group.title.replace(/\s+/g, ' '));
   const href = pageLink(group.url)?.replace(/[<>\\]/g, (character) => encodeURIComponent(character));
   const heading = href ? `[${label}](<${href}>)` : label;
-  const notes = group.comments.map(({ number, done, text, collectionId }) => {
+  const notes = group.comments.map(({ number, done, text, collectionId, viewportWidth, phonePreset }) => {
     const lines = text.split(/\r\n?|\n/).map(escapeMarkdown);
     const colName = collectionId && collectionNames?.get(collectionId);
     const badge = colName ? `#${number} · ${escapeMarkdown(colName.replace(/\s+/g, ' '))}` : `#${number}`;
+    const device = viewportLabel(viewportWidth, phonePreset);
+    if (device) lines.push(escapeMarkdown(device));
     return `- **${badge}** ${done ? '(Done) ' : ''}${lines.join('  \n  ')}`;
   });
   return [`${headingPrefix} ${heading}`, '', ...notes].join('\n');
@@ -131,7 +134,7 @@ function renderHtmlPage(
   const address = escapeHtml(group.url);
   const href = pageLink(group.url);
   const link = href ? `<a href="${escapeHtml(href)}">${address}</a>` : address;
-  const notes = group.comments.map(({ id, number, done, text, collectionId }) => {
+  const notes = group.comments.map(({ id, number, done, text, collectionId, viewportWidth, phonePreset }) => {
     const entry = screenshots.get(id);
     const screenshot = typeof entry === 'string' ? entry : entry?.dataUrl;
     const sizeAttributes = typeof entry === 'string' || !entry ? '' : formatSizeAttributes(entry.width, entry.height);
@@ -140,7 +143,8 @@ function renderHtmlPage(
       : '';
     const colName = collectionId && collectionNames?.get(collectionId);
     const badge = colName ? `#${number} · ${escapeHtml(colName)}` : `#${number}`;
-    return `<p><strong>${badge}</strong>${done ? ' (Done)' : ''} ${escapeHtml(text).replace(/\r\n?|\n/g, '<br>')}</p>${image}`;
+    const device = viewportLabel(viewportWidth, phonePreset);
+    return `<p><strong>${badge}</strong>${done ? ' (Done)' : ''} ${escapeHtml(text).replace(/\r\n?|\n/g, '<br>')}${device ? `<br><small>${escapeHtml(device)}</small>` : ''}</p>${image}`;
   });
   return [`<${headingTag}>${escapeHtml(group.title)}</${headingTag}>`, `<p>${link}</p>`, ...notes].join('\n');
 }

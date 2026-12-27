@@ -1,3 +1,5 @@
+import { viewportLabel, type PhonePreset } from '../screen';
+
 export interface CommentEditorActions {
   save: (text: string) => void;
   cancel: () => void;
@@ -11,6 +13,7 @@ export class CommentEditor {
   readonly text = document.createElement('textarea');
   readonly thumbnail = document.createElement('div');
   private readonly label = document.createElement('label');
+  private readonly viewport = document.createElement('span');
   private readonly image = document.createElement('img');
   private currentNumber = 1;
   private currentCollectionName?: string;
@@ -26,6 +29,7 @@ export class CommentEditor {
     this.panel.className = 'editor';
     this.panel.hidden = true;
     this.label.htmlFor = 'comment-text';
+    this.viewport.className = 'viewport-label';
     this.text.id = 'comment-text';
     this.text.rows = 3;
     this.text.required = true;
@@ -70,7 +74,7 @@ export class CommentEditor {
     const buttons = document.createElement('div');
     buttons.className = 'buttons';
     buttons.append(this.remove, this.cancel, this.save);
-    this.panel.append(this.label, this.text, this.anchorNote, this.thumbnail, this.error, buttons);
+    this.panel.append(this.label, this.viewport, this.text, this.anchorNote, this.thumbnail, this.error, buttons);
 
     this.panel.addEventListener('submit', (event) => {
       event.preventDefault();
@@ -88,8 +92,16 @@ export class CommentEditor {
     this.retake.addEventListener('click', actions.retake);
   }
 
-  open(number: number, text: string, saved: boolean, collectionName?: string): void {
+  open(
+    number: number,
+    text: string,
+    saved: boolean,
+    collectionName?: string,
+    width?: number,
+    phone?: PhonePreset,
+  ): void {
     this.setNumber(number, collectionName);
+    this.setViewport(width, phone);
     this.text.value = text;
     this.remove.hidden = !saved;
     this.thumbnail.hidden = !saved;
@@ -98,6 +110,11 @@ export class CommentEditor {
     this.setBusy(false);
     this.setError('');
     this.panel.hidden = false;
+  }
+
+  setViewport(width?: number, phone?: PhonePreset): void {
+    this.viewport.textContent = viewportLabel(width, phone) ?? '';
+    this.viewport.hidden = !this.viewport.textContent;
   }
 
   setSaved(number: number, collectionName?: string): void {

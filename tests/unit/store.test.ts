@@ -146,6 +146,15 @@ describe('comment store', () => {
     expect(await listAll()).toEqual([saved]);
   });
 
+  it('persists the initial viewport and reads comments without a viewport', async () => {
+    const current = await add({ ...input, viewportWidth: 393, phonePreset: 'iphone' });
+    const older = await add(input);
+    await update(current.id, { text: 'Keep the recorded viewport' });
+    expect(await get(current.id)).toMatchObject({ viewportWidth: 393, phonePreset: 'iphone' });
+    expect(await get(older.id)).not.toHaveProperty('viewportWidth');
+    expect(await get(older.id)).not.toHaveProperty('phonePreset');
+  });
+
   it('ignores fragments and keeps different page paths and query strings separate', async () => {
     const saved = await add({ ...input, pageUrl: pageUrl + '#first', anchor: { ...input.anchor, hash: '#first' } });
     await add({ ...input, pageUrl: 'https://example.test/review?version=3' });

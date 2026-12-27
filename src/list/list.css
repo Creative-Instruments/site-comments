@@ -123,6 +123,7 @@ input[type="checkbox"] { margin: 0; width: 1.05rem; height: 1.05rem; accent-colo
   text-decoration: underline;
 }
 .comment-header label { margin-left: auto; }
+.comment-header .viewport-label { font-size: .8rem; color: var(--plum); }
 .comment-header time { color: var(--plum); font-size: .875rem; }
 .comment-text { white-space: pre-wrap; }
 .screenshot { margin-top: .75rem; color: var(--plum); font-size: .875rem; }
