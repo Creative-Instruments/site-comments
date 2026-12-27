@@ -303,6 +303,8 @@ class CommentMode {
     this.phoneButton.textContent = active ? 'Desktop view' : 'Phone view';
     this.phoneButton.disabled = this.presetSelect.disabled = this.phoneBusy || this.capturing || this.reloading;
     this.presetSelect.value = preset;
+    this.editor.setBusy(this.busy || this.phoneBusy || this.reloading);
+    this.setCollectionControlsDisabled(false);
     this.fitNotice.textContent = active && enlarge ? 'Enlarge the Chrome window to see the full phone view.' : '';
   }
 
@@ -326,10 +328,6 @@ class CommentMode {
     }
     if (action !== 'state') this.phoneNotice.textContent = '';
     this.phoneBusy = true;
-    if (action === 'phone') {
-      this.editor.setBusy(true);
-      this.setCollectionControlsDisabled(true);
-    }
     this.renderPhoneState();
     try {
       const response = await this.runtime.sendMessage({
@@ -345,10 +343,6 @@ class CommentMode {
       if (this.checkContext(error) && action !== 'state') this.phoneNotice.textContent = 'Could not change Phone view.';
     } finally {
       this.phoneBusy = false;
-      if (action === 'phone' && !this.reloading) {
-        this.editor.setBusy(false);
-        this.setCollectionControlsDisabled(false);
-      }
       this.renderPhoneState();
     }
   }
@@ -531,7 +525,7 @@ class CommentMode {
   }
 
   private setCollectionControlsDisabled(disabled: boolean): void {
-    const locked = disabled || this.capturing || this.collectionBusy || this.reloading;
+    const locked = disabled || this.capturing || this.collectionBusy || this.phoneBusy || this.reloading;
     this.collectionSelect.disabled = locked;
     this.newCollectionInput.disabled = locked;
     this.newCollectionCreate.disabled = locked;
@@ -555,7 +549,7 @@ class CommentMode {
   }
 
   private async onCollectionChange(): Promise<void> {
-    if (this.collectionBusy || this.capturing) return;
+    if (this.collectionBusy || this.capturing || this.phoneBusy || this.reloading) return;
     const selected = this.collectionSelect.value;
     if (selected === NEW_COLLECTION_VALUE) {
       this.openNewCollection();
@@ -584,7 +578,7 @@ class CommentMode {
   }
 
   private async submitNewCollection(): Promise<void> {
-    if (this.collectionBusy || this.capturing) return;
+    if (this.collectionBusy || this.capturing || this.phoneBusy || this.reloading) return;
     const name = this.newCollectionInput.value.trim();
     if (!name) {
       this.status.textContent = 'Enter a collection name.';
@@ -682,7 +676,7 @@ class CommentMode {
 
   private edit(id: string): void {
     const pin = this.pins.get(id);
-    if (!pin || this.busy) return;
+    if (!pin || this.busy || this.phoneBusy || this.reloading) return;
     if (this.selection) {
       this.editor.text.focus({ preventScroll: true });
       return;
@@ -732,7 +726,7 @@ class CommentMode {
   }
 
   private closeEditor(restoreFocus = false): void {
-    if (this.busy || !this.selection) return;
+    if (this.busy || this.phoneBusy || this.reloading || !this.selection) return;
     const selected = this.selection;
     this.thumbnailLoadVersion += 1;
     this.retakeVersion += 1;
@@ -870,7 +864,7 @@ class CommentMode {
   }
 
   private async save(text: string): Promise<void> {
-    if (this.busy || !this.selection) return;
+    if (this.busy || this.phoneBusy || this.reloading || !this.selection) return;
     const selected = this.selection;
     this.busy = true;
     this.editor.setBusy(true);
@@ -932,12 +926,12 @@ class CommentMode {
       }
     } finally {
       this.busy = false;
-      this.editor.setBusy(false);
+      this.editor.setBusy(this.phoneBusy || this.reloading);
     }
   }
 
   private async retake(): Promise<void> {
-    if (this.busy || !this.selection || !('pin' in this.selection)) return;
+    if (this.busy || this.phoneBusy || this.reloading || !this.selection || !('pin' in this.selection)) return;
     const selected = this.selection;
     const { pin } = selected;
     const version = ++this.retakeVersion;
@@ -983,7 +977,7 @@ class CommentMode {
       }
     } finally {
       this.busy = false;
-      this.editor.setBusy(false);
+      this.editor.setBusy(this.phoneBusy || this.reloading);
     }
   }
 
@@ -994,7 +988,7 @@ class CommentMode {
   }
 
   private async changeComment(write: () => Promise<void>): Promise<void> {
-    if (this.busy) return;
+    if (this.busy || this.phoneBusy || this.reloading) return;
     const selected = this.selection;
     this.busy = true;
     this.editor.setBusy(true);
@@ -1013,7 +1007,7 @@ class CommentMode {
       }
     } finally {
       this.busy = false;
-      this.editor.setBusy(false);
+      this.editor.setBusy(this.phoneBusy || this.reloading);
     }
   }
 

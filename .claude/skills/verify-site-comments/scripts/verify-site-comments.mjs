@@ -1060,7 +1060,24 @@ async function cmdDaemon(flags) {
         const outPath = join(evidenceDir, filename);
         if (!isInside(evidenceDir, outPath)) throw new Error('Invalid evidence path.');
         await page.bringToFront();
-        await page.screenshot({ path: outPath, fullPage: Boolean(body.fullPage) });
+        if (body.phoneViewport) {
+          if (body.fullPage) throw new Error('--phone-viewport captures the current viewport only.');
+          const clip = await page.evaluate(() => {
+            const { pageLeft, pageTop, width, height, scale } = visualViewport;
+            return { x: pageLeft, y: pageTop, width, height, scale };
+          });
+          const activeWorker = context.serviceWorkers()[0] ?? worker;
+          const { data } = await activeWorker.evaluate(async ({ url, clip }) => {
+            const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+            if (tab?.id === undefined || tab.url !== url) throw new Error('The requested phone tab is not active.');
+            return chrome.debugger.sendCommand({ tabId: tab.id }, 'Page.captureScreenshot', {
+              format: 'png', fromSurface: true, captureBeyondViewport: true, clip,
+            });
+          }, { url: page.url(), clip });
+          await writeFile(outPath, Buffer.from(data, 'base64'));
+        } else {
+          await page.screenshot({ path: outPath, fullPage: Boolean(body.fullPage) });
+        }
         out = { pageId, path: outPath, viewport: page.viewportSize(), url: page.url() };
       } else if (method === 'POST' && path === '/aria') {
         const { pageId, page } = resolvePage(body.page);
@@ -1629,6 +1646,7 @@ async function main() {
         page: flags.page,
         name: flags.name,
         fullPage: Boolean(flags['full-page']),
+        phoneViewport: Boolean(flags['phone-viewport']),
       });
       process.stdout.write(JSON.stringify(data, null, 2) + '\n');
       return;
@@ -1685,7 +1703,7 @@ async function main() {
           '  viewport --run-id <id> --width <w> --height <h> [--page <id>]',
           '  inspect --run-id <id> [--page <id>] [--name <file.json>]',
           '  storage --run-id <id> [--name <file.json>]',
-          '  screenshot --run-id <id> --name <file.png> [--page <id>] [--full-page]',
+          '  screenshot --run-id <id> --name <file.png> [--page <id>] [--full-page] [--phone-viewport]',
           '  aria --run-id <id> --name <file.txt> [--page <id>]',
           '  save-console --run-id <id> --name <file.json> [--page <id>] [--assert-zero] [--clear]',
           '  save-video --run-id <id> --name <file.webm> [--page <id>]',

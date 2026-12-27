@@ -232,7 +232,7 @@ Executable script: `.claude/skills/verify-site-comments/scripts/verify-site-comm
 | `viewport --run-id <id> --width <w> --height <h> [--page <id>]` | Resize the tab viewport (e.g., `375x812` for phone width) |
 | `inspect --run-id <id> [--page <id>] [--name <file.json>]` | Read-only snapshot of toolbar, editor, pins, coordinates, scroll, and console count |
 | `storage --run-id <id> [--name <file.json>]` | Read-only dump of `chrome.storage.local` comments, counter, and screenshot keys |
-| `screenshot --run-id <id> --name <file.png> [--page <id>] [--full-page]` | Save a PNG screenshot to `<evidence_dir>/<file.png>` |
+| `screenshot --run-id <id> --name <file.png> [--page <id>] [--full-page] [--phone-viewport]` | Save a PNG screenshot to `<evidence_dir>/<file.png>` |
 | `aria --run-id <id> --name <file.txt> [--page <id>]` | Save the `:root` ARIA snapshot (including open Shadow DOM overlay) to `<evidence_dir>/<file.txt>` |
 | `save-console --run-id <id> --name <file.json> [--page <id>] [--assert-zero] [--clear]` | Save captured console/page errors to `<evidence_dir>/<file.json>` and optionally fail if non-zero |
 | `save-video --run-id <id> --name <file.webm> [--page <id>]` | Close the tab to flush its WebM video and save it into `<evidence_dir>/<file.webm>` |

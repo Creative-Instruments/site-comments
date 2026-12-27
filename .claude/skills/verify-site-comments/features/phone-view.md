@@ -38,7 +38,7 @@ Preconditions:
   ```sh
   verify click-target --run-id RUN_ID --page phone --selector '#target' --x 155 --y 110 --tap
   verify fill --run-id RUN_ID --page phone --role textbox --name 'Comment 1' --exact --value 'Review the mobile color block'
-  verify screenshot --run-id RUN_ID --page phone --name phone-draft.png
+  verify screenshot --run-id RUN_ID --page phone --name phone-draft.png --phone-viewport
   verify click --run-id RUN_ID --page phone --role button --name Save --exact --tap
   verify storage --run-id RUN_ID --name phone-saved.json
   verify compare --file EVIDENCE_DIR/phone-saved.json --field 'comments[0].viewportWidth' --expected 393
@@ -62,10 +62,10 @@ Preconditions:
   verify cleanup --run-id RUN_ID
   ```
 
-- **Verify pixels, exports, reload, scroll, and tab close.** Run `npm run test:e2e -- phone-view.spec.ts` under the shared test lock. This uses a native Chromium viewport and real debugger attachment, including touch input and a check of the stored screenshot pixels. If the runner cannot click the preview while emulated, use this suite for those checks and report the runner limitation.
+- **Verify pixels, exports, delayed reloads, window moves, worker recovery, scroll, and tab close.** Run `npm run test:e2e -- phone-view.spec.ts` under the shared test lock. This uses a native Chromium viewport and real debugger attachment, including touch input and a check of the stored screenshot pixels. If the runner cannot click the preview while emulated, use this suite for those checks and report the runner limitation.
 
 ## Gotchas
 
 - Use `documentViewport` in `inspect` for phone dimensions. The runner’s configured viewport remains available under `viewport`.
 - Real Chrome shows a profile-wide debugging bar. Test **Cancel** in a headed disposable profile.
-- Do not apply the runner’s separate viewport resize while Phone view is attached. The device metrics already control the page.
+- While Phone view is attached, use `screenshot --phone-viewport` for evidence. The usual Playwright screenshot can reset Chrome’s device metrics.

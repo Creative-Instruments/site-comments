@@ -56,10 +56,11 @@ describe('toolbar injection failures', () => {
       scripting: { executeScript },
       tabs: {
         create, sendMessage: vi.fn().mockResolvedValue(false),
-        onUpdated: { addListener: vi.fn() }, onRemoved: { addListener: vi.fn() },
+        onUpdated: { addListener: vi.fn() }, onRemoved: { addListener: vi.fn() }, onAttached: { addListener: vi.fn() },
       },
       windows: { onBoundsChanged: { addListener: vi.fn() } },
-      debugger: { onDetach: { addListener: vi.fn() } },
+      storage: { session: { getKeys: vi.fn().mockResolvedValue([]) } },
+      debugger: { getTargets: vi.fn().mockResolvedValue([]), onDetach: { addListener: vi.fn() } },
     });
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
     try {

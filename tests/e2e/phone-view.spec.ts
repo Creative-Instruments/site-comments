@@ -1,5 +1,5 @@
 import { chromium, expect, test as base } from '@playwright/test';
-import type { BrowserContext, Locator, Page, Worker } from '@playwright/test';
+import type { BrowserContext, CDPSession, Locator, Page, Worker } from '@playwright/test';
 import { execFile } from 'node:child_process';
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
@@ -162,7 +162,17 @@ test('renders mobile HTML, saves a DPR 3 pin crop, and exports its width and pre
   await expect(page.getByText('Phone · 393 px · iPhone', { exact: true })).toBeVisible();
   expect(await page.evaluate(() => (window as unknown as { pageTouches: unknown }).pageTouches))
     .toEqual({ touchstart: 0, touchend: 0 });
-  await page.screenshot({ path: testInfo.outputPath('phone-editor.png') });
+  for (const panel of [page.getByRole('toolbar', { name: 'Site Comments' }), page.locator('[data-site-comments] .editor')]) {
+    const box = await panel.boundingBox();
+    expect(box?.x).toBeGreaterThanOrEqual(0);
+    expect(box!.x + box!.width).toBeLessThanOrEqual(393);
+  }
+  const evidence = await worker.evaluate(id => chrome.debugger.sendCommand({ tabId: id }, 'Page.captureScreenshot', {
+    format: 'png', fromSurface: true, captureBeyondViewport: true,
+    clip: { x: 0, y: 0, width: 393, height: 852, scale: 1 },
+  }) as Promise<{ data: string }>, tabId);
+  await writeFile(testInfo.outputPath('phone-editor.png'), Buffer.from(evidence.data, 'base64'));
+  expect(await page.evaluate(() => innerWidth)).toBe(393);
   await tap(worker, tabId, role('Save'));
   await expect(editor).toBeHidden();
   const shot = await worker.evaluate(async () => {
@@ -266,4 +276,181 @@ test('keeps emulation across sites, waits for a new toolbar grant, and detaches 
   await page.close();
   await expect.poll(() => worker.evaluate(async id => (await chrome.debugger.getTargets()).some(target => target.tabId === id), tabId))
     .toBe(false);
+});
+
+interface ReloadGate {
+  reloadPaused: Promise<void>;
+  releaseReload: () => void;
+}
+
+async function holdReload(worker: Worker): Promise<{ requested: () => Promise<void>; release: () => Promise<void> }> {
+  await worker.evaluate(() => {
+    const state = globalThis as typeof globalThis & ReloadGate;
+    let paused!: () => void;
+    state.reloadPaused = new Promise<void>(resolve => { paused = resolve; });
+    const gate = new Promise<void>(resolve => { state.releaseReload = resolve; });
+    const reload = chrome.tabs.reload.bind(chrome.tabs);
+    chrome.tabs.reload = (async (tabId: number) => {
+      chrome.tabs.reload = reload;
+      paused();
+      await gate;
+      return reload(tabId);
+    }) as typeof chrome.tabs.reload;
+  });
+  return {
+    requested: () => worker.evaluate(() => (globalThis as typeof globalThis & ReloadGate).reloadPaused),
+    release: () => worker.evaluate(() => (globalThis as typeof globalThis & ReloadGate).releaseReload()),
+  };
+}
+
+async function expectReadOnlyDuringReload(cdp: CDPSession): Promise<void> {
+  const readEditor = async () => {
+    const { result } = await cdp.send('Runtime.evaluate', {
+      expression: `(() => {
+        const input = document.querySelector('[data-site-comments]').shadowRoot.querySelector('textarea');
+        input.focus();
+        return { readOnly: input.readOnly, value: input.value };
+      })()`,
+      returnByValue: true,
+    });
+    return result.value;
+  };
+  expect(await readEditor()).toEqual({ readOnly: true, value: 'Original text' });
+  await cdp.send('Input.insertText', { text: ' should be blocked' });
+  expect(await readEditor()).toEqual({ readOnly: true, value: 'Original text' });
+}
+
+test('locks a saved editor while either mode is waiting for a document reload', async ({ setupPhone }) => {
+  const { page, worker, tabId } = await setupPhone();
+  const role = (name: string) => page.getByRole('button', { name, exact: true });
+  const editor = page.getByRole('textbox', { name: 'Comment 1', exact: true });
+  await page.locator('#target').click({ position: { x: 155, y: 110 } });
+  await editor.fill('Original text');
+  await role('Save').click();
+  await expect(editor).toBeHidden();
+  await role('Comment 1').click();
+  const cdp = await page.context().newCDPSession(page);
+
+  const entering = await holdReload(worker);
+  const entryClick = role('Phone view').click();
+  try {
+    await entering.requested();
+    await expectReadOnlyDuringReload(cdp);
+  } finally {
+    await entering.release();
+  }
+  await entryClick;
+  await expect(role('Desktop view')).toBeEnabled();
+  await tap(worker, tabId, role('Comment 1'));
+  await expect(editor).toHaveValue('Original text');
+
+  const leaving = await holdReload(worker);
+  const exitTap = tap(worker, tabId, role('Desktop view'));
+  try {
+    await leaving.requested();
+    await expectReadOnlyDuringReload(cdp);
+  } finally {
+    await leaving.release();
+  }
+  await exitTap;
+  await cdp.detach();
+  await expect(role('Phone view')).toBeEnabled();
+  await role('Comment 1').click();
+  await expect(editor).toHaveValue('Original text');
+});
+
+test('recovers Phone view after Chrome stops the service worker', async ({ setupPhone }) => {
+  const { page, worker, tabId } = await setupPhone();
+  const role = (name: string) => page.getByRole('button', { name, exact: true });
+  await role('Phone view').click();
+  await expect(role('Desktop view')).toBeEnabled();
+  await worker.evaluate(() => Reflect.set(globalThis, 'workerStopProbe', true));
+
+  const cdp = await page.context().newCDPSession(page);
+  try {
+    await cdp.send('ServiceWorker.enable');
+    await cdp.send('ServiceWorker.stopAllWorkers');
+  } finally {
+    await cdp.detach();
+  }
+  await page.reload();
+  const activeWorker = () => page.context().serviceWorkers().find(candidate => candidate.url() === worker.url());
+  await expect.poll(async () => {
+    const candidate = activeWorker();
+    if (!candidate) return 'stopped';
+    return candidate.evaluate(() => Reflect.has(globalThis, 'workerStopProbe') ? 'old' : 'restarted').catch(() => 'stopped');
+  }).toBe('restarted');
+  await expect(role('Desktop view')).toBeEnabled();
+  const recovered = activeWorker()!;
+  await tap(recovered, tabId, role('Desktop view'));
+  await expect(page.getByRole('heading', { name: 'Desktop page from server' })).toBeVisible();
+  await expect.poll(() => extensionAttached(recovered, tabId)).toBe(false);
+});
+
+test('keeps Phone view active after moving the tab and closing its old window', async ({ setupPhone }) => {
+  const { page, worker, tabId } = await setupPhone();
+  const role = (name: string) => page.getByRole('button', { name, exact: true });
+  await role('Phone view').click();
+  await expect(role('Desktop view')).toBeEnabled();
+  await worker.evaluate(async id => {
+    const before = await chrome.tabs.get(id);
+    await chrome.windows.create({ tabId: id, type: 'normal', width: 1150, height: 1050 });
+    const remaining = await chrome.windows.getAll();
+    if (remaining.some(window => window.id === before.windowId)) await chrome.windows.remove(before.windowId);
+  }, tabId);
+  await page.reload();
+  await expect(page.getByRole('heading', { name: 'Mobile page from server' })).toBeVisible();
+  await expect(role('Desktop view')).toBeEnabled();
+  await tap(worker, tabId, role('Done'));
+  await expect(page.getByRole('heading', { name: 'Desktop page from server' })).toBeVisible();
+  await expect(page.getByRole('toolbar', { name: 'Site Comments' })).toBeHidden();
+  await expect.poll(() => extensionAttached(worker, tabId)).toBe(false);
+});
+
+test('a saved pin cannot reopen its editor while Chrome is applying phone metrics', async ({ setupPhone }) => {
+  const { page, worker } = await setupPhone();
+  const role = (name: string) => page.getByRole('button', { name, exact: true });
+  const editor = page.getByRole('textbox', { name: 'Comment 1', exact: true });
+  await page.locator('#target').click({ position: { x: 155, y: 110 } });
+  await editor.fill('Original text');
+  await role('Save').click();
+  await expect(editor).toBeHidden();
+
+  await worker.evaluate(() => {
+    const state = globalThis as typeof globalThis & {
+      phoneMetricsPaused?: Promise<void>;
+      releasePhoneMetrics?: () => void;
+    };
+    let paused!: () => void;
+    state.phoneMetricsPaused = new Promise<void>(resolve => { paused = resolve; });
+    const gate = new Promise<void>(resolve => { state.releasePhoneMetrics = resolve; });
+    const send = chrome.debugger.sendCommand.bind(chrome.debugger);
+    chrome.debugger.sendCommand = (async (target: chrome.debugger.Debuggee, method: string, params?: object) => {
+      const result = await send(target, method, params);
+      if (method === 'Emulation.setDeviceMetricsOverride') {
+        chrome.debugger.sendCommand = send;
+        paused();
+        await gate;
+      }
+      return result;
+    }) as typeof chrome.debugger.sendCommand;
+  });
+
+  await role('Phone view').click();
+  try {
+    await worker.evaluate(() => (globalThis as typeof globalThis & { phoneMetricsPaused: Promise<void> }).phoneMetricsPaused);
+    await role('Comment 1').click();
+    await expect(editor).toBeHidden();
+    await page.keyboard.type('This must never open a draft');
+    await expect(editor).toBeHidden();
+  } finally {
+    await worker.evaluate(() => (globalThis as typeof globalThis & { releasePhoneMetrics: () => void }).releasePhoneMetrics());
+  }
+  await expect(role('Desktop view')).toBeEnabled();
+  const stored = await worker.evaluate(async () => {
+    const keys = (await chrome.storage.local.getKeys()).filter(key => key.startsWith('site-comments:comment:'));
+    return Object.values(await chrome.storage.local.get(keys));
+  });
+  expect(stored).toHaveLength(1);
+  expect(stored[0]).toMatchObject({ text: 'Original text' });
 });

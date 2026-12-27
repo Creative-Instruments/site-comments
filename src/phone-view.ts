@@ -4,16 +4,16 @@ import { computeCropRect, type CaptureGeometry } from './screenshot';
 
 interface Session {
   preset: PhonePreset;
-  windowId: number;
   chromeWidth: number;
   chromeHeight: number;
 }
 
 const preferenceKey = 'site-comments:phone-preset';
-// An attached debugger keeps this MV3 worker alive in the supported Chrome versions.
-const sessions = new Map<number, Session>();
-const transitions = new Set<number>();
+const sessionPrefix = 'site-comments:phone-tab:';
+const transitions = new Map<number, Promise<PhoneViewState>>();
+const detaching = new Set<number>();
 const restoreDesktop = new Set<number>();
+let phoneViewReady = Promise.resolve();
 
 function command<T>(tabId: number, method: string, params?: object): Promise<T> {
   return chrome.debugger.sendCommand({ tabId }, method, params) as Promise<T>;
@@ -50,14 +50,61 @@ function needsLargerWindow(session: Session, window: chrome.windows.Window): boo
     (window.height ?? Infinity) - session.chromeHeight < height;
 }
 
-async function viewState(tabId: number): Promise<PhoneViewState> {
-  const session = sessions.get(tabId);
-  if (session) {
-    const window = await chrome.windows.get(session.windowId);
-    return { active: session.preset, preset: session.preset, enlarge: needsLargerWindow(session, window) };
+async function readSession(tabId: number): Promise<Session | undefined> {
+  const key = sessionPrefix + tabId;
+  return (await chrome.storage.session.get(key))[key] as Session | undefined;
+}
+
+function forgetSession(tabId: number): Promise<void> {
+  return chrome.storage.session.remove(sessionPrefix + tabId);
+}
+
+function noOwnedAttachment(error: unknown): boolean {
+  return /not attached|no tab with id|no target with given id/i.test(String(error));
+}
+
+async function ownsAttachment(tabId: number): Promise<boolean> {
+  try {
+    // Chrome's target list includes other debugger clients. This command is
+    // harmless and succeeds only for a session owned by this extension.
+    await command(tabId, 'Page.getLayoutMetrics');
+    return true;
+  } catch (error) {
+    if (noOwnedAttachment(error)) return false;
+    throw error;
   }
+}
+
+async function currentSession(tabId: number): Promise<{ session?: Session; owned: boolean }> {
+  const [session, owned] = await Promise.all([readSession(tabId), ownsAttachment(tabId)]);
+  if (session && !owned) {
+    await forgetSession(tabId);
+    return { owned };
+  }
+  return { session, owned };
+}
+
+async function fitState(tabId: number, session: Session): Promise<PhoneViewState> {
+  const state: PhoneViewState = { active: session.preset, preset: session.preset };
+  try {
+    const tab = await chrome.tabs.get(tabId);
+    state.enlarge = needsLargerWindow(session, await chrome.windows.get(tab.windowId));
+  } catch {
+    // A tab can be between windows. Keep the exit control visible.
+  }
+  return state;
+}
+
+async function savedState(tabId: number, session?: Session): Promise<PhoneViewState> {
+  if (session) return fitState(tabId, session);
   const stored = (await chrome.storage.local.get(preferenceKey))[preferenceKey];
   return { preset: isPhonePreset(stored) ? stored : 'iphone' };
+}
+
+async function viewState(tabId: number): Promise<PhoneViewState> {
+  const { session, owned } = await currentSession(tabId);
+  if (owned && !session) await stop(tabId, false);
+  return savedState(tabId, session);
 }
 
 async function desktopPage(tabId: number, closeOverlay: boolean): Promise<void> {
@@ -77,120 +124,165 @@ async function desktopPage(tabId: number, closeOverlay: boolean): Promise<void> 
   }
 }
 
-async function detach(tabId: number): Promise<boolean> {
-  const session = sessions.get(tabId);
-  if (!session) return false;
-  sessions.delete(tabId);
+async function detach(tabId: number): Promise<void> {
+  detaching.add(tabId);
   try {
     await chrome.debugger.detach({ tabId });
   } catch (error) {
-    if (!/not attached|no tab with id|no target with given id/i.test(String(error))) {
-      sessions.set(tabId, session);
-      throw error;
-    }
+    if (!noOwnedAttachment(error)) throw error;
+  } finally {
+    detaching.delete(tabId);
   }
-  return true;
+  await forgetSession(tabId);
+}
+
+async function stop(tabId: number, closeOverlay: boolean): Promise<void> {
+  await detach(tabId);
+  await desktopPage(tabId, closeOverlay);
 }
 
 async function start(
   tabId: number,
-  windowId: number,
   preset: PhonePreset,
   viewport: { width: number; height: number },
 ): Promise<PhoneViewState> {
-  let session = sessions.get(tabId);
+  const { session, owned } = await currentSession(tabId);
+  const window = session ? undefined : await chrome.windows.get((await chrome.tabs.get(tabId)).windowId);
+  const zoom = session ? 1 : await chrome.tabs.getZoom(tabId);
+  const next: Session = session ? { ...session, preset } : {
+    preset,
+    chromeWidth: Math.max(0, (window?.width ?? viewport.width) - viewport.width * zoom),
+    // Keep room for Chrome's debugging bar, in addition to the existing browser controls.
+    chromeHeight: Math.max(0, (window?.height ?? viewport.height) - viewport.height * zoom) + 64,
+  };
+  if (!owned) await chrome.debugger.attach({ tabId }, '1.3');
   try {
-    if (!session) {
-      const [window, zoom] = await Promise.all([chrome.windows.get(windowId), chrome.tabs.getZoom(tabId)]);
-      session = {
-        preset,
-        windowId,
-        chromeWidth: Math.max(0, (window.width ?? viewport.width) - viewport.width * zoom),
-        // Keep room for Chrome's debugging bar, in addition to the existing browser controls.
-        chromeHeight: Math.max(0, (window.height ?? viewport.height) - viewport.height * zoom) + 64,
-      };
-      await chrome.debugger.attach({ tabId }, '1.3');
-      sessions.set(tabId, session);
-    }
     await applyPreset(tabId, preset);
-    if (sessions.get(tabId) !== session) throw new Error('Phone view was canceled.');
-    session.preset = preset;
+    await chrome.storage.session.set({ [sessionPrefix + tabId]: next });
     await chrome.storage.local.set({ [preferenceKey]: preset });
-    const state = await viewState(tabId);
+    const state = await fitState(tabId, next);
     await chrome.tabs.reload(tabId);
     return state;
   } catch (error) {
-    if (session && sessions.get(tabId) === session) await detach(tabId);
+    await detach(tabId);
     throw error;
   }
 }
 
+async function listSessions(): Promise<number[]> {
+  const keys = await chrome.storage.session.getKeys();
+  return keys.filter(key => key.startsWith(sessionPrefix)).map(key => Number(key.slice(sessionPrefix.length)));
+}
+
+async function reconcileStartup(): Promise<void> {
+  const [ids, targets] = await Promise.all([listSessions(), chrome.debugger.getTargets()]);
+  const candidates = new Set(ids);
+  for (const { attached, tabId } of targets) {
+    if (attached && tabId !== undefined) candidates.add(tabId);
+  }
+  await Promise.allSettled([...candidates].map(async tabId => {
+    const { session, owned } = await currentSession(tabId);
+    if (owned && !session) await stop(tabId, false);
+  }));
+}
+
+async function refreshFit(tabId: number, windowId: number): Promise<void> {
+  const session = await readSession(tabId);
+  if (!session || (await chrome.tabs.get(tabId)).windowId !== windowId) return;
+  const window = await chrome.windows.get(windowId);
+  await chrome.tabs.sendMessage(tabId, {
+    type: 'site-comments:phone-fit', enlarge: needsLargerWindow(session, window),
+  }, { frameId: 0 });
+}
+
 export function registerPhoneView(ensureOverlay: (tabId: number) => Promise<void>): void {
+  const ready = phoneViewReady = reconcileStartup().catch(() => {});
   chrome.runtime.onMessage.addListener((message, sender, respond: (response: PhoneViewResponse) => void) => {
     if (sender.id !== chrome.runtime.id || sender.frameId !== 0 || message?.type !== 'site-comments:phone-view') return;
-    const { id: tabId, windowId } = sender.tab ?? {};
-    if (tabId === undefined || windowId === undefined) return;
+    const tabId = sender.tab?.id;
+    if (tabId === undefined) return;
+
     const run = async (): Promise<PhoneViewState> => {
-      if (message.action === 'state' || transitions.has(tabId)) return viewState(tabId);
+      await ready;
+      let pending = transitions.get(tabId);
+      while (pending) {
+        await pending.catch(() => {});
+        pending = transitions.get(tabId);
+      }
+      if (message.action === 'state') return viewState(tabId);
       if (message.action === 'preset' && isPhonePreset(message.preset)) {
         await chrome.storage.local.set({ [preferenceKey]: message.preset });
         return viewState(tabId);
       }
 
-      transitions.add(tabId);
-      try {
+      const change = async () => {
         if (message.action === 'desktop') {
-          if (await detach(tabId)) await desktopPage(tabId, message.closeOverlay === true);
+          if ((await currentSession(tabId)).owned) await stop(tabId, message.closeOverlay === true);
         } else if (
           message.action === 'phone' && isPhonePreset(message.preset) && /^https?:/.test(sender.url ?? '') &&
           Number.isFinite(message.viewport?.width) && message.viewport.width > 0 &&
           Number.isFinite(message.viewport?.height) && message.viewport.height > 0
         ) {
-          return await start(tabId, windowId, message.preset, message.viewport);
+          return start(tabId, message.preset, message.viewport);
         }
-        return await viewState(tabId);
+        return viewState(tabId);
+      };
+      const next = change();
+      transitions.set(tabId, next);
+      try {
+        return await next;
       } finally {
-        transitions.delete(tabId);
+        if (transitions.get(tabId) === next) transitions.delete(tabId);
       }
     };
     void run().then(respond, async () => {
-      const state = await viewState(tabId).catch((): PhoneViewState => ({ preset: 'iphone' }));
+      const session = await readSession(tabId).catch(() => undefined);
+      const state = await savedState(tabId, session).catch((): PhoneViewState => ({ preset: 'iphone' }));
       respond({ ...state, error: 'Could not change Phone view. Check whether DevTools is open and try again.' });
     });
     return true;
   });
 
   chrome.debugger.onDetach.addListener(({ tabId }, reason) => {
-    if (tabId === undefined || !sessions.delete(tabId)) return;
-    if (reason === 'canceled_by_user') void desktopPage(tabId, false);
+    if (tabId === undefined || detaching.has(tabId)) return;
+    void (async () => {
+      await forgetSession(tabId);
+      if (reason === 'canceled_by_user') await desktopPage(tabId, false);
+    })().catch(() => {});
   });
 
   chrome.tabs.onUpdated.addListener((tabId, change) => {
     if (change.status !== 'complete') return;
-    if (sessions.has(tabId) || restoreDesktop.delete(tabId)) {
-      // activeTab allows this after a same-origin navigation. A different
-      // origin needs the user to click the extension action again.
-      void ensureOverlay(tabId).catch(() => {});
-    }
+    void (async () => {
+      await ready;
+      if (restoreDesktop.delete(tabId) || await readSession(tabId)) {
+        // activeTab still applies after same-origin navigation. A different
+        // origin needs the user to click the extension action again.
+        await ensureOverlay(tabId);
+      }
+    })().catch(() => {});
   });
 
   chrome.tabs.onRemoved.addListener(tabId => {
-    sessions.delete(tabId);
+    void forgetSession(tabId).catch(() => {});
     restoreDesktop.delete(tabId);
   });
 
-  chrome.windows.onBoundsChanged.addListener(window => {
-    for (const [tabId, session] of sessions) {
-      if (window.id !== session.windowId) continue;
-      void chrome.tabs.sendMessage(tabId, {
-        type: 'site-comments:phone-fit', enlarge: needsLargerWindow(session, window),
-      }, { frameId: 0 }).catch(() => {});
-    }
+  chrome.tabs.onAttached.addListener((tabId, { newWindowId }) => {
+    void refreshFit(tabId, newWindowId).catch(() => {});
+  });
+
+  chrome.windows.onBoundsChanged.addListener(({ id: windowId }) => {
+    if (windowId === undefined) return;
+    void chrome.tabs.query({ windowId }).then(tabs => Promise.allSettled(
+      tabs.flatMap(tab => tab.id === undefined ? [] : [refreshFit(tab.id, windowId)]),
+    )).catch(() => {});
   });
 }
 
 export async function capturePhoneView(tabId: number, geometry: CaptureGeometry): Promise<string | undefined> {
-  if (!sessions.has(tabId)) return;
+  await phoneViewReady;
+  if (!await readSession(tabId)) return;
   const viewport = geometry.visualViewport;
   if (!viewport) throw new Error('Could not measure the phone viewport.');
   const { left, top, pageLeft, pageTop, width, height, scale } = viewport;
