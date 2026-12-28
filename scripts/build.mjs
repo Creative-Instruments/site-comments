@@ -16,7 +16,7 @@ const outdir = testing
 
 if (!outdir) throw new Error(`${testing ? '--test' : '--outdir'} requires an output directory.`);
 
-const manifestPath = join(root, 'manifest.json');
+const manifestPath = join(root, 'src', 'manifest.json');
 const listHtmlPath = join(root, 'src/list/list.html');
 
 const options = {

@@ -6,7 +6,7 @@ It’s for designers, agencies, developers, and anyone reviewing a live website 
 
 > **[Download Site Comments 0.4.0](https://github.com/Creative-Instruments/site-comments/releases/download/v0.4.0/site-comments-0.4.0.zip)**, then follow the [install steps](#install).
 >
-> Don’t use GitHub’s green **Code → Download ZIP** button. That gives you the source code, which Chrome can’t load until it’s built. Chrome shows “Could not load background script” if you try.
+> GitHub’s green **Code → Download ZIP** button downloads the source code. If you loaded that folder in Chrome, remove **Site Comments (source code)** from `chrome://extensions` and follow the release ZIP steps below.
 
 ![Site Comments demo showing a reviewer placing a pin, writing a comment, and reopening it to see the saved screenshot](docs/images/site-comments-demo.gif)
 

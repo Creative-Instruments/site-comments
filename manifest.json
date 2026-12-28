@@ -1,24 +1,8 @@
 {
   "manifest_version": 3,
-  "minimum_chrome_version": "130",
-  "name": "Site Comments",
-  "version": "0.4.0",
-  "description": "Pin numbered comments on websites, save screenshots, and copy your feedback into one list.",
-  "permissions": ["activeTab", "debugger", "scripting", "storage", "unlimitedStorage"],
-  "icons": {
-    "16": "icons/site-comments-16.png",
-    "32": "icons/site-comments-32.png",
-    "48": "icons/site-comments-48.png",
-    "128": "icons/site-comments-128.png"
-  },
-  "action": {
-    "default_title": "Toggle Site Comments",
-    "default_icon": {
-      "16": "icons/site-comments-16.png",
-      "32": "icons/site-comments-32.png",
-      "48": "icons/site-comments-48.png",
-      "128": "icons/site-comments-128.png"
-    }
-  },
-  "background": { "service_worker": "background.js", "type": "module" }
+  "name": "Site Comments (source code)",
+  "version": "0.0.0",
+  "description": "This folder contains the source code. Download the extension from the latest GitHub release.",
+  "background": { "service_worker": "source-warning.js" },
+  "action": { "default_title": "How to install Site Comments" }
 }

@@ -91,7 +91,7 @@ Run this read-only check immediately after `launch` and whenever anything looks 
 2. The control server answers with this run's `runId` and token.
 3. The extension service worker is loaded and has `toggleCommentModeForTest`.
 4. The local fixture server returns HTTP `200` for `/review.html`.
-5. `currentFingerprint === launchFingerprint` (SHA-256 of `git HEAD`, `manifest.json`, `scripts/build.mjs`, `tests/e2e/toolbar-test.ts`, `src/**`, and `tests/pages/**`). If you edit source files after `launch`, `doctor` fails with `STALE_BUILD` — run `cleanup` and `launch` a new `<run-id>`.
+5. `currentFingerprint === launchFingerprint` (SHA-256 of `git HEAD`, `scripts/build.mjs`, `tests/e2e/toolbar-test.ts`, `src/**` including `src/manifest.json`, and `tests/pages/**`). If you edit source files after `launch`, `doctor` fails with `STALE_BUILD` — run `cleanup` and `launch` a new `<run-id>`.
 
 ## Drive
 

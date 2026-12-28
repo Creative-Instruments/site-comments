@@ -1,5 +1,5 @@
 import { execFile } from 'node:child_process';
-import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { mkdtemp, readdir, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
@@ -324,16 +324,17 @@ describe('screenshotFailureMessage', () => {
 });
 
 describe('production manifest permissions', () => {
-  it('never adds host_permissions to manifest.json or the production build manifest', async () => {
+  it('builds the production manifest without host permissions or source warning files', async () => {
     const outdir = await mkdtemp(join(tmpdir(), 'site-comments-prod-build-'));
     try {
       await promisify(execFile)(process.execPath, ['scripts/build.mjs', '--outdir', outdir]);
 
-      const sourceManifest = JSON.parse(await readFile(new URL('../../manifest.json', import.meta.url), 'utf8')) as Record<string, unknown>;
+      const sourceManifest = JSON.parse(await readFile(new URL('../../src/manifest.json', import.meta.url), 'utf8')) as Record<string, unknown>;
       const builtManifest = JSON.parse(await readFile(join(outdir, 'manifest.json'), 'utf8')) as Record<string, unknown>;
 
       expect(sourceManifest.host_permissions).toBeUndefined();
-      expect(builtManifest.host_permissions).toBeUndefined();
+      expect(builtManifest).toEqual(sourceManifest);
+      expect((await readdir(outdir)).filter((name) => name.startsWith('source-warning.'))).toEqual([]);
     } finally {
       await rm(outdir, { recursive: true, force: true });
     }

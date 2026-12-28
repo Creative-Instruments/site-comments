@@ -132,7 +132,6 @@ async function computeSourceFingerprint() {
   hash.update(`HEAD:${gitHead}\n`);
 
   const files = [
-    join(REPO_ROOT, 'manifest.json'),
     join(REPO_ROOT, 'scripts', 'build.mjs'),
     join(REPO_ROOT, 'tests', 'e2e', 'toolbar-test.ts'),
     ...(await collectFiles(join(REPO_ROOT, 'src'))),
