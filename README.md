@@ -4,6 +4,10 @@ Site Comments is a Chrome extension for pinning numbered comments on websites, k
 
 It’s for designers, agencies, developers, and anyone reviewing a live website who wants to keep feedback tied to the page.
 
+> **[Download Site Comments 0.4.0](https://github.com/Creative-Instruments/site-comments/releases/download/v0.4.0/site-comments-0.4.0.zip)**, then follow the [install steps](#install).
+>
+> Don’t use GitHub’s green **Code → Download ZIP** button. That gives you the source code, which Chrome can’t load until it’s built. Chrome shows “Could not load background script” if you try.
+
 ![Site Comments demo showing a reviewer placing a pin, writing a comment, and reopening it to see the saved screenshot](docs/images/site-comments-demo.gif)
 
 ## What you can do
@@ -20,9 +24,9 @@ You’ll need Chrome 130 or later.
 
 ### From a release ZIP
 
-1. On [GitHub Releases](https://github.com/Creative-Instruments/site-comments/releases), download the extension ZIP from the release’s **Assets** section and unzip it.
+1. Download [site-comments-0.4.0.zip](https://github.com/Creative-Instruments/site-comments/releases/download/v0.4.0/site-comments-0.4.0.zip) and unzip it. Later versions are on the [latest release](https://github.com/Creative-Instruments/site-comments/releases/latest) page under **Assets**.
 2. In Chrome, open `chrome://extensions` and turn on **Developer mode**.
-3. Select **Load unpacked** and choose the unzipped folder that contains `manifest.json`.
+3. Select **Load unpacked** and choose the unzipped `site-comments-0.4.0` folder. It contains `manifest.json` and `background.js`.
 4. Open the Chrome Extensions menu and pin **Site Comments** to the toolbar.
 
 ### From source
